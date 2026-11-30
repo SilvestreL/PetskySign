@@ -28,19 +28,19 @@ test("the hosted service links to its own terms, privacy and contact pages", () 
     [
       "Hello",
       "",
-      "Terms of Service:",
+      "Termos de uso:",
       "https://sign.acme.com/terms",
       "",
-      "Privacy Policy:",
+      "Política de privacidade:",
       "https://sign.acme.com/privacy",
       "",
-      "Contact:",
+      "Contato:",
       "https://sign.acme.com/contact",
     ].join("\n"),
   );
   assert.match(
     result.htmlBody,
-    /<a href="https:\/\/sign\.acme\.com\/terms">Terms of Service<\/a>/,
+    /<a href="https:\/\/sign\.acme\.com\/terms">Termos de uso<\/a>/,
   );
   assert.doesNotMatch(result.textBody, /Sent by|Sent using/);
 });
@@ -53,10 +53,10 @@ test("a neutral install with nothing else set links its signer privacy notice an
     [
       "Hello",
       "",
-      "Privacy notice:",
+      "Aviso de privacidade:",
       "https://sign.acme.com/signer-privacy",
       "",
-      "Sent by Acme Corp using Petsky.",
+      "Enviado por Acme Corp com Petsky.",
     ].join("\n"),
   );
 });
@@ -78,15 +78,15 @@ test("a neutral install links to the organization's own pages and support addres
     [
       "Hello",
       "",
-      "Terms of Service:",
+      "Termos de uso:",
       "https://acme.com/terms",
       "",
-      "Privacy Policy:",
+      "Política de privacidade:",
       "https://acme.com/privacy",
       "",
-      "Questions? Contact help@acme.com.",
+      "Dúvidas? Fale com help@acme.com.",
       "",
-      "Sent by Acme Corp using Petsky.",
+      "Enviado por Acme Corp com Petsky.",
     ].join("\n"),
   );
   assert.match(
@@ -102,7 +102,7 @@ test("an install that has not been named yet does not invent a name", () => {
     env,
   );
 
-  assert.match(result.textBody, /\n\nSent using Petsky\.$/);
+  assert.match(result.textBody, /\n\nEnviado com Petsky\.$/);
   assert.doesNotMatch(result.textBody, /Acme/);
 });
 
@@ -117,11 +117,11 @@ test("the organization's name and links are escaped in the HTML part", () => {
     env,
   );
 
-  assert.match(result.htmlBody, /Sent by Harbour &amp; &lt;Finch&gt; using/);
+  assert.match(result.htmlBody, /Enviado por Harbour &amp; &lt;Finch&gt; com/);
   assert.doesNotMatch(result.htmlBody, /<Finch>/);
   assert.doesNotMatch(result.htmlBody, /b="2"/);
   // The plain-text part is not HTML and carries the name as it is.
-  assert.match(result.textBody, /Sent by Harbour & <Finch> using Petsky\./);
+  assert.match(result.textBody, /Enviado por Harbour & <Finch> com Petsky\./);
 });
 
 test("a neutral install with no links does not need to know its own URL", () => {

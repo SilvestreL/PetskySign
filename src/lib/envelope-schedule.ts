@@ -167,18 +167,18 @@ function buildExpiryNotice(envelope: ExpiredEnvelopeRow) {
   const link = appUrl ? `${appUrl}/envelopes/${envelope.id}` : null;
   const waitingOn =
     envelope.signerName && envelope.signerEmail
-      ? ` It was still waiting on ${envelope.signerName} (${envelope.signerEmail}).`
+      ? ` Ainda faltava a assinatura de ${envelope.signerName} (${envelope.signerEmail}).`
       : "";
 
   return {
-    subject: `"${envelope.title}" expired before everyone signed`,
+    subject: `"${envelope.title}" venceu antes de todos assinarem`,
     template: "expiry_notice" as const,
     textBody: [
-      `Hello ${envelope.ownerName?.trim() || envelope.ownerEmail},`,
+      `Olá, ${envelope.ownerName?.trim() || envelope.ownerEmail},`,
       "",
-      `The deadline for "${envelope.title}" passed on ${formatDeadline(envelope.expiresAt)}.${waitingOn} Nobody can sign it now.`,
+      `O prazo de "${envelope.title}" terminou em ${formatDeadline(envelope.expiresAt)}.${waitingOn} Ninguém consegue assinar agora.`,
       "",
-      "To give signers more time, open the envelope and set a new deadline. The signing link that was already sent will work again. If the document is no longer needed, void it.",
+      "Para dar mais tempo, abra o documento e defina um novo prazo. O link que já foi enviado volta a funcionar. Se o documento não for mais necessário, cancele-o.",
       ...(link ? ["", link] : []),
     ].join("\n"),
     to: envelope.ownerEmail,

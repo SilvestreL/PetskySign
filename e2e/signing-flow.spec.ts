@@ -159,7 +159,7 @@ test("a new install is set up, a sender sends a PDF and a recipient signs it", a
     expect(testEmail.subject).toBe(`Test email from ${ORGANIZATION_NAME}`);
     // Replies and questions go to the address given at setup.
     expect(testEmail.replyTo).toBe(supportEmail);
-    expect(testEmail.text).toContain(`Questions? Contact ${supportEmail}.`);
+    expect(testEmail.text).toContain(`Dúvidas? Fale com ${supportEmail}.`);
 
     // The organization puts its own logo and color on the site. The logo
     // is saved the moment it is chosen, the color with the form.
@@ -281,7 +281,7 @@ test("a new install is set up, a sender sends a PDF and a recipient signs it", a
 
     // Emails carry the organization's name, not the product's.
     expect(verificationEmail.text).toContain(
-      `Sent by ${ORGANIZATION_NAME} using SignuDoc.`,
+      `Enviado por ${ORGANIZATION_NAME} com SignuDoc.`,
     );
 
     await page.goto(

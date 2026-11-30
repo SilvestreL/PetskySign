@@ -239,7 +239,7 @@ test("signing in Portuguese records the Portuguese consent and a Portuguese cert
 
   assert.ok(toOwner.length > 0);
   for (const message of toOwner) {
-    assert.doesNotMatch(String(message.text ?? ""), /Hi Hotel Au Au/);
+    assert.doesNotMatch(String(message.text ?? ""), /Olá, Hotel Au Au/);
     assert.match(String(message.text ?? ""), /Petsky Integração/);
   }
 

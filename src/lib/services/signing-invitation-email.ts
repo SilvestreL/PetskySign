@@ -20,7 +20,7 @@ export function buildDeadlineLine(
   expiresAt: number | null | undefined,
 ): string | null {
   return typeof expiresAt === "number"
-    ? `This request expires on ${formatDeadline(expiresAt)}.`
+    ? `Este pedido vence em ${formatDeadline(expiresAt)}.`
     : null;
 }
 
@@ -28,27 +28,27 @@ export function buildSigningInvitationEmail(
   input: SigningInvitationEmailInput,
 ): TransactionalEmailMessage {
   const { productName } = input.branding;
-  const subject = `${input.senderName} requested your signature on "${input.envelopeTitle}"`;
+  const subject = `${input.senderName} pediu sua assinatura em "${input.envelopeTitle}"`;
   const deadlineLine = buildDeadlineLine(input.expiresAt);
   const textBody = [
-    `Hi ${input.signerName},`,
+    `Olá, ${input.signerName},`,
     "",
-    `${input.senderName} sent you "${input.envelopeTitle}" through ${productName}.`,
+    `${input.senderName} enviou "${input.envelopeTitle}" para você pelo ${productName}.`,
     "",
-    "Review and sign the document here:",
+    "Leia e assine o documento aqui:",
     input.signingUrl,
     ...(deadlineLine ? ["", deadlineLine] : []),
     "",
-    `You do not need a ${productName} account to sign.`,
-    "If you receive a newer invitation or reminder link, use the newest one.",
+    `Você não precisa de conta no ${productName} para assinar.`,
+    "Se receber um link mais novo, de convite ou lembrete, use o mais recente.",
   ].join("\n");
   const htmlBody = [
-    `<p>Hi ${escapeHtml(input.signerName)},</p>`,
-    `<p>${escapeHtml(input.senderName)} sent you &ldquo;${escapeHtml(input.envelopeTitle)}&rdquo; through ${escapeHtml(productName)}.</p>`,
-    `<p><a href="${escapeHtml(input.signingUrl)}">Review and sign the document</a></p>`,
+    `<p>Olá, ${escapeHtml(input.signerName)},</p>`,
+    `<p>${escapeHtml(input.senderName)} enviou &ldquo;${escapeHtml(input.envelopeTitle)}&rdquo; para você pelo ${escapeHtml(productName)}.</p>`,
+    `<p><a href="${escapeHtml(input.signingUrl)}">Ler e assinar o documento</a></p>`,
     deadlineLine ? `<p>${escapeHtml(deadlineLine)}</p>` : "",
-    `<p>You do not need a ${escapeHtml(productName)} account to sign.</p>`,
-    "<p>If you receive a newer invitation or reminder link, use the newest one.</p>",
+    `<p>Você não precisa de conta no ${escapeHtml(productName)} para assinar.</p>`,
+    "<p>Se receber um link mais novo, de convite ou lembrete, use o mais recente.</p>",
   ].join("");
   const legalFooter = withUserEmailLegalFooter(
     {
