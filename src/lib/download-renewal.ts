@@ -25,26 +25,26 @@ export async function sendFreshDownloadLinks(
   return renewRecipientDownloadLinks(token, {
     database,
     async sendLinks({ envelope, evidenceUrl, signedUrl, signer }) {
-      const subject = `New download links for "${envelope.title}"`;
+      const subject = `Novos links para baixar "${envelope.title}"`;
       const textBody = [
-        `Hi ${signer.name},`,
+        `Olá, ${signer.name},`,
         "",
-        `Here are new download links for "${envelope.title}" in ${branding.productName}. They work for ${String(TTL_DAYS)} days.`,
+        `Aqui estão novos links para baixar "${envelope.title}" no ${branding.productName}. Eles funcionam por ${String(TTL_DAYS)} dias.`,
         "",
-        ...(signedUrl ? [`Signed PDF: ${signedUrl}`] : []),
-        `Certificate: ${evidenceUrl}`,
+        ...(signedUrl ? [`PDF assinado: ${signedUrl}`] : []),
+        `Certificado: ${evidenceUrl}`,
         "",
-        "Download and keep the files: they are your copy of the record.",
+        "Baixe e guarde os arquivos: eles são a sua cópia do registro.",
       ].join("\n");
       const htmlBody = [
-        `<p>Hi ${escapeHtml(signer.name)},</p>`,
-        `<p>Here are new download links for &ldquo;${escapeHtml(envelope.title)}&rdquo; in ${escapeHtml(branding.productName)}. They work for ${String(TTL_DAYS)} days.</p>`,
+        `<p>Olá, ${escapeHtml(signer.name)},</p>`,
+        `<p>Aqui estão novos links para baixar &ldquo;${escapeHtml(envelope.title)}&rdquo; no ${escapeHtml(branding.productName)}. Eles funcionam por ${String(TTL_DAYS)} dias.</p>`,
         "<p>",
         signedUrl
-          ? `<a href="${escapeHtml(signedUrl)}">Download signed PDF</a><br />`
+          ? `<a href="${escapeHtml(signedUrl)}">Baixar o PDF assinado</a><br />`
           : "",
-        `<a href="${escapeHtml(evidenceUrl)}">Download certificate</a></p>`,
-        "<p>Download and keep the files: they are your copy of the record.</p>",
+        `<a href="${escapeHtml(evidenceUrl)}">Baixar o certificado</a></p>`,
+        "<p>Baixe e guarde os arquivos: eles são a sua cópia do registro.</p>",
       ].join("");
       const body = withUserEmailLegalFooter({ htmlBody, textBody }, branding);
       const delivery = await emailService.send({

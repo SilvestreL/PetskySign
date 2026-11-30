@@ -1590,17 +1590,17 @@ function buildVoidNotificationEmail(input: {
   signerEmail: string;
   signerName: string;
 }) {
-  const subject = `"${input.envelopeTitle}" was voided by ${input.senderName}`;
+  const subject = `"${input.envelopeTitle}" foi cancelado por ${input.senderName}`;
   const textBody = [
-    `Hi ${input.signerName},`,
+    `Olá, ${input.signerName},`,
     "",
-    `${input.senderName} voided "${input.envelopeTitle}" in ${input.branding.productName}.`,
-    "The signing process has been canceled. No further action is needed.",
+    `${input.senderName} cancelou "${input.envelopeTitle}" no ${input.branding.productName}.`,
+    "A assinatura foi cancelada. Você não precisa fazer mais nada.",
   ].join("\n");
   const htmlBody = [
-    `<p>Hi ${escapeHtml(input.signerName)},</p>`,
-    `<p>${escapeHtml(input.senderName)} voided &ldquo;${escapeHtml(input.envelopeTitle)}&rdquo; in ${escapeHtml(input.branding.productName)}.</p>`,
-    "<p>The signing process has been canceled. No further action is needed.</p>",
+    `<p>Olá, ${escapeHtml(input.signerName)},</p>`,
+    `<p>${escapeHtml(input.senderName)} cancelou &ldquo;${escapeHtml(input.envelopeTitle)}&rdquo; no ${escapeHtml(input.branding.productName)}.</p>`,
+    "<p>A assinatura foi cancelada. Você não precisa fazer mais nada.</p>",
   ].join("");
   const legalFooter = withUserEmailLegalFooter(
     {

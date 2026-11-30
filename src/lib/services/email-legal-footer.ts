@@ -17,13 +17,13 @@ type FooterLink = {
 // absolute URLs. Either way the email gets an absolute URL.
 function buildFooterLinks(branding: Branding, env: EnvSource): FooterLink[] {
   const candidates: Array<[label: string, url: string | null]> = [
-    ["Terms of Service", branding.termsUrl],
+    ["Termos de uso", branding.termsUrl],
     // Without the organization's own policy, the notice built from the
     // install's settings.
     branding.privacyUrl || branding.hosted
-      ? ["Privacy Policy", branding.privacyUrl]
-      : ["Privacy notice", getEnv(env).appUrl ? "/signer-privacy" : null],
-    ["Contact", branding.contactUrl],
+      ? ["Política de privacidade", branding.privacyUrl]
+      : ["Aviso de privacidade", getEnv(env).appUrl ? "/signer-privacy" : null],
+    ["Contato", branding.contactUrl],
   ];
   const links = candidates.filter((candidate): candidate is [string, string] =>
     Boolean(candidate[1]),
@@ -87,15 +87,15 @@ export function withUserEmailLegalFooter(
 
   if (!branding.hosted) {
     if (branding.supportAddress) {
-      textLines.push("", `Questions? Contact ${branding.supportAddress}.`);
+      textLines.push("", `Dúvidas? Fale com ${branding.supportAddress}.`);
       htmlLines.push(
-        `Questions? Contact <a href="mailto:${escapeHtml(branding.supportAddress)}">${escapeHtml(branding.supportAddress)}</a>.`,
+        `Dúvidas? Fale com <a href="mailto:${escapeHtml(branding.supportAddress)}">${escapeHtml(branding.supportAddress)}</a>.`,
       );
     }
 
     const sentBy = branding.organizationName
-      ? `Sent by ${branding.organizationName} using ${SIGNUDOC_NAME}.`
-      : `Sent using ${SIGNUDOC_NAME}.`;
+      ? `Enviado por ${branding.organizationName} com ${SIGNUDOC_NAME}.`
+      : `Enviado com ${SIGNUDOC_NAME}.`;
 
     textLines.push("", sentBy);
     htmlLines.push(escapeHtml(sentBy));
