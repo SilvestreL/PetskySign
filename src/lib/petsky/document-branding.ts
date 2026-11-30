@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 
+import sharp from "sharp";
 import { z } from "zod";
 
 import { normalizeBrandColor } from "../brand-color.ts";
-import { checkLogoUpload } from "../brand-logo.ts";
+import { sniffLogoContentType } from "../brand-logo.ts";
 import type { Branding } from "../branding.ts";
 import { type DbExecutor, queryOne } from "../db/connection.ts";
 import { hashOpaqueToken } from "../services/opaque-tokens.ts";
@@ -25,8 +26,10 @@ export const documentBrandingSchema = z.object({
   color: z.string().trim().max(20).optional(),
   /** Email address or phone number for the consent text. */
   contact: z.string().trim().min(1).max(200).optional(),
-  /** PNG, JPEG or WebP, at most 512 KB. */
-  logo: z.object({ contentBase64: z.string().min(1).max(800_000) }).optional(),
+  /** PNG, JPEG or WebP, at most 2 MB. Stored as a PNG of at most 512 px. */
+  logo: z
+    .object({ contentBase64: z.string().min(1).max(2_800_000) })
+    .optional(),
 });
 
 export type DocumentBrandingInput = z.infer<typeof documentBrandingSchema>;
@@ -40,11 +43,52 @@ export type StoredDocumentBranding = {
   name: string | null;
 };
 
-const LOGO_EXTENSIONS = {
-  "image/jpeg": "jpg",
-  "image/png": "png",
-  "image/webp": "webp",
-} as const;
+/** What a house may send: the same limit the Petsky app has for its logo. */
+const MAX_DOCUMENT_LOGO_BYTES = 2 * 1024 * 1024;
+/** The side of the stored logo: room for the link preview (260 px) twice. */
+const DOCUMENT_LOGO_SIZE = 512;
+
+/**
+ * The logo as it is kept: a PNG of at most 512 px. The link preview is drawn
+ * by Satori, which reads PNG and JPEG only, so a WebP logo would come out as
+ * a letter; and a big photo would weigh on every email and preview.
+ */
+export async function normalizeDocumentLogo(
+  bytes: Uint8Array,
+): Promise<Uint8Array> {
+  if (bytes.length === 0) {
+    throw new DocumentBrandingError("branding.logo: the image is empty.");
+  }
+
+  if (bytes.length > MAX_DOCUMENT_LOGO_BYTES) {
+    throw new DocumentBrandingError(
+      "branding.logo: the logo must be 2 MB or smaller.",
+    );
+  }
+
+  if (!sniffLogoContentType(bytes)) {
+    throw new DocumentBrandingError(
+      "branding.logo: the logo must be a PNG, JPEG or WebP image.",
+    );
+  }
+
+  try {
+    const png = await sharp(bytes)
+      .rotate()
+      .resize(DOCUMENT_LOGO_SIZE, DOCUMENT_LOGO_SIZE, {
+        fit: "inside",
+        withoutEnlargement: true,
+      })
+      .png()
+      .toBuffer();
+
+    return new Uint8Array(png);
+  } catch {
+    throw new DocumentBrandingError(
+      "branding.logo: the image could not be read.",
+    );
+  }
+}
 
 export class DocumentBrandingError extends Error {
   readonly statusCode = 400;
@@ -84,27 +128,15 @@ export async function prepareDocumentBranding(
   let brandLogoKey: string | null = null;
 
   if (input.logo) {
-    const bytes = new Uint8Array(
-      Buffer.from(input.logo.contentBase64, "base64"),
+    const bytes = await normalizeDocumentLogo(
+      new Uint8Array(Buffer.from(input.logo.contentBase64, "base64")),
     );
-    let contentType: keyof typeof LOGO_EXTENSIONS;
-
-    try {
-      contentType = checkLogoUpload(bytes);
-    } catch (error) {
-      throw new DocumentBrandingError(
-        error instanceof Error
-          ? `branding.logo: ${error.message}`
-          : "Bad logo.",
-      );
-    }
-
     const hash = createHash("sha256").update(bytes).digest("hex");
 
-    brandLogoKey = `document-logos/${hash}.${LOGO_EXTENSIONS[contentType]}`;
+    brandLogoKey = `document-logos/${hash}.png`;
     await storageService.putObject({
       body: bytes,
-      contentType,
+      contentType: "image/png",
       keepExisting: true,
       key: brandLogoKey,
     });

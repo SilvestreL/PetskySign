@@ -93,9 +93,12 @@ export function withUserEmailLegalFooter(
       );
     }
 
-    const sentBy = branding.organizationName
-      ? `Enviado por ${branding.organizationName} com ${SIGNUDOC_NAME}.`
-      : `Enviado com ${SIGNUDOC_NAME}.`;
+    // "Enviado por Petsky com Petsky" says the name twice for nothing.
+    const sentBy =
+      branding.organizationName &&
+      branding.organizationName.trim() !== SIGNUDOC_NAME
+        ? `Enviado por ${branding.organizationName} com ${SIGNUDOC_NAME}.`
+        : `Enviado com ${SIGNUDOC_NAME}.`;
 
     textLines.push("", sentBy);
     htmlLines.push(escapeHtml(sentBy));
