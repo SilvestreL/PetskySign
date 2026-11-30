@@ -156,7 +156,7 @@ test("a new install is set up, a sender sends a PDF and a recipient signs it", a
       to: adminEmail,
     });
 
-    expect(testEmail.subject).toBe(`Test email from ${ORGANIZATION_NAME}`);
+    expect(testEmail.subject).toBe(`E-mail de teste do ${ORGANIZATION_NAME}`);
     // Replies and questions go to the address given at setup.
     expect(testEmail.replyTo).toBe(supportEmail);
     expect(testEmail.text).toContain(`Dúvidas? Fale com ${supportEmail}.`);
