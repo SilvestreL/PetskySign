@@ -196,7 +196,17 @@ export const PT_BR: Readonly<Record<string, string>> = {
   "Confirm it's you": "Confirme que é você",
   Continue: "Continuar",
   "Email me a code": "Enviar código por e-mail",
-  "Send a new code": "Enviar novo código",
+  "Send a new code": "Reenviar código",
+  "Send a new code in {time}": "Reenviar em {time}",
+  "Secure signing": "Assinatura segura",
+  "Paste code": "Colar código",
+  "No code was found in what you copied.":
+    "Não achamos um código no que você copiou.",
+  "Paste the code into the field instead.":
+    "Toque no campo e cole o código por lá.",
+  "Step {step} of {count}": "Etapa {step} de {count}",
+  "Electronic signature with legal validity (MP 2.200-2/2001). Your data is protected under the LGPD.":
+    "Assinatura eletrônica com validade jurídica (MP 2.200-2/2001). Seus dados são protegidos pela LGPD.",
   "Step {step} of {count}.": "Etapa {step} de {count}.",
   "The address this document was sent to ({email}).":
     "O e-mail para o qual este documento foi enviado ({email}).",
@@ -414,8 +424,8 @@ export const PT_BR: Readonly<Record<string, string>> = {
   "A code was sent to the WhatsApp {phone}.":
     "Enviamos um código para o WhatsApp {phone}.",
   "Send me a code on WhatsApp": "Me mandar o código no WhatsApp",
-  "We send a 6-digit code to your WhatsApp.":
-    "Mandamos um código de 6 dígitos para o seu WhatsApp.",
+  "The 6-digit code arrives on your WhatsApp in a few seconds.":
+    "O código de 6 dígitos chega no seu WhatsApp em alguns segundos.",
   "Code from your WhatsApp": "Código do WhatsApp",
   "one-time code sent by WhatsApp": "código de uso único enviado pelo WhatsApp",
   "Codes by WhatsApp are not available right now. Ask whoever sent the document.":
