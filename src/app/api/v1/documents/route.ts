@@ -63,7 +63,8 @@ export async function GET(request: Request) {
  *   file: { filename, contentBase64 }
  *
  * Returns 201 { documentId, signerId, signLink, status, expiresAt }.
- * signLink is set on the link channel only.
+ * signLink is set on both channels: on the email channel it is the link the
+ * invitation carries, and it stays the same until it ends.
  */
 export async function POST(request: Request) {
   return runApiRoute(

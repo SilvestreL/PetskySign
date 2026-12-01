@@ -22,7 +22,7 @@ import { hashOpaqueToken } from "../services/opaque-tokens.ts";
 import {
   createApiDocument,
   createApiDocumentSchema,
-  issueNewSigningLink,
+  getDocumentSigningLink,
 } from "./api-documents.ts";
 import { authenticateApiKey, createApiKey } from "./api-keys.ts";
 import {
@@ -317,7 +317,7 @@ test("too many wrong CPFs in a day stop the check until the sender sends the lin
     /Ask whoever sent the document to send it again/,
   );
 
-  const renewed = await issueNewSigningLink(
+  const renewed = await getDocumentSigningLink(
     principal,
     documentId,
     context,

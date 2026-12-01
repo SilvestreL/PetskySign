@@ -22,7 +22,7 @@ import {
   createApiDocument,
   createApiDocumentSchema,
   getApiDocument,
-  issueNewSigningLink,
+  getDocumentSigningLink,
   remindApiDocument,
 } from "./api-documents.ts";
 import {
@@ -269,13 +269,13 @@ test("a link document is sent without email and signed by its link", async () =>
   }
 
   await assert.rejects(
-    issueNewSigningLink(principal, sent.documentId, context, database),
+    getDocumentSigningLink(principal, sent.documentId, context, database),
     (error: unknown) =>
       error instanceof ApiDocumentError && error.statusCode === 409,
   );
 });
 
-test("a new link replaces the old one", async () => {
+test("a reminder on the link channel gives back the link the signer holds", async () => {
   const principal = await principalFor(await createAccount());
   const sent = await sendLinkDocument(principal);
   const reminded = await remindApiDocument(
@@ -286,8 +286,7 @@ test("a new link replaces the old one", async () => {
   );
 
   assert.equal(reminded.channel, "link");
-  assert.ok(reminded.signLink);
-  assert.notEqual(reminded.signLink, sent.signLink);
+  assert.equal(reminded.signLink, sent.signLink);
 
   const stored = await database.query(
     `select signing_token_hash from signers where id = $1`,
@@ -296,12 +295,11 @@ test("a new link replaces the old one", async () => {
 
   assert.equal(
     stored.rows[0].signing_token_hash,
-    hashOpaqueToken(tokenFromLink(reminded.signLink)),
+    hashOpaqueToken(tokenFromLink(sent.signLink!)),
   );
 
-  await assert.rejects(
-    getSigningPayloadForToken(tokenFromLink(sent.signLink!), { database }),
-  );
+  // The link sent before still opens (stable-signing-link.ts).
+  await getSigningPayloadForToken(tokenFromLink(sent.signLink!), { database });
 
   const audit = await database.query(
     `select count(*)::int as n from audit_events where envelope_id = $1 and event = 'reminded_manual'`,
@@ -353,7 +351,7 @@ test("another account's key cannot see or change a document", async () => {
     notFound,
   );
   await assert.rejects(
-    issueNewSigningLink(stranger, sent.documentId, context, database),
+    getDocumentSigningLink(stranger, sent.documentId, context, database),
     notFound,
   );
   await assert.rejects(
@@ -420,7 +418,8 @@ test("an email document is invited by email and can carry automatic reminders", 
     signer: { channel: "email", email: signerEmail, name: "Tutor Email" },
   });
 
-  assert.equal(sent.signLink, null);
+  // The invitation's link, so the caller can keep it and copy it later.
+  assert.ok(sent.signLink?.startsWith("https://assinar.example.test/sign/"));
 
   const invited = await database.query(
     `select count(*)::int as n from audit_events

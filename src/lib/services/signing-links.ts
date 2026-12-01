@@ -29,6 +29,17 @@ function getSigningLinkConfig({
   };
 }
 
+/** The address of the signing page for a token. */
+export function signingLinkUrl(
+  token: string,
+  options: SigningLinkOptions = {},
+): string {
+  return new URL(
+    `/sign/${token}`,
+    getSigningLinkConfig(options).appUrl,
+  ).toString();
+}
+
 export async function issueSigningLink(
   {
     expiresInSeconds,
@@ -47,6 +58,6 @@ export async function issueSigningLink(
 
   return {
     ...issuedToken,
-    url: new URL(`/sign/${issuedToken.token}`, config.appUrl).toString(),
+    url: signingLinkUrl(issuedToken.token, options),
   };
 }

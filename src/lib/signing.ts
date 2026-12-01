@@ -137,6 +137,7 @@ import {
   type IpLocation,
   locationMetadata,
 } from "./petsky/location.ts";
+import { sealSigningToken } from "./petsky/stable-signing-link.ts";
 import {
   createWhatsappSender,
   maskPhone,
@@ -2959,6 +2960,7 @@ export async function submitSigningForToken(
               -- signer-completion.ts); it can no longer be used to sign.
               signed_link_token_hash = signing_token_hash,
               signing_token_hash = NULL,
+              signing_token_encrypted = NULL,
               signing_token_expires_at = NULL,
               signed_at = $1,
               updated_at = $2
@@ -2996,7 +2998,10 @@ export async function submitSigningForToken(
               signing_token_expires_at = $2,
               turn_started_at = $3,
               last_notified_at = $4,
-              updated_at = $5
+              updated_at = $5,
+              -- PetskySign: kept so the same link can be given out again
+              -- (petsky/stable-signing-link.ts).
+              signing_token_encrypted = $8
             WHERE id = $6
               AND envelope_id = $7
               AND status = 'pending'
@@ -3010,6 +3015,7 @@ export async function submitSigningForToken(
             routedAt,
             nextSignerId,
             context.envelope.id,
+            sealSigningToken(nextSignerLink.token),
           ],
         );
 
@@ -3227,6 +3233,7 @@ export async function submitSigningForToken(
               -- signer-completion.ts); it can no longer be used to sign.
               signed_link_token_hash = signing_token_hash,
               signing_token_hash = NULL,
+              signing_token_encrypted = NULL,
               signing_token_expires_at = NULL,
               signed_at = $1,
               updated_at = $2
@@ -3604,6 +3611,7 @@ export async function declineSigningForToken(
           SET
             status = 'declined',
             signing_token_hash = NULL,
+            signing_token_encrypted = NULL,
             signing_token_expires_at = NULL,
             declined_at = $1,
             decline_reason = $2,

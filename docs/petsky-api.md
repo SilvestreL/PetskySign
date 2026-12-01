@@ -113,7 +113,7 @@ Resposta `201`:
 }
 ```
 
-`signLink` só vem no canal `link`; no canal `email` ele é `null`. Se algo falha depois de criar o rascunho, o rascunho é apagado e nada fica pela metade.
+`signLink` vem nos dois canais. No canal `email` é o mesmo link do convite: guarde-o para copiar depois (pelo WhatsApp, por exemplo), porque ele não muda até vencer (veja [Link estável](#link-estável)). Integrações que ignoravam o campo nesse canal continuam funcionando. Se algo falha depois de criar o rascunho, o rascunho é apagado e nada fica pela metade.
 
 ### `GET /api/v1/documents/:id`
 
@@ -155,14 +155,14 @@ Devolvem o PDF assinado e selado, ou o certificado de auditoria. Os dois só exi
 
 ### `POST /api/v1/documents/:id/link`
 
-Gera um link novo para quem ainda vai assinar e o devolve em `{ signLink, signerId, expiresAt }`. O link anterior para de funcionar na hora (`410`). Não manda nada a ninguém e fica registrado no histórico como lembrete manual.
+Devolve o link de quem ainda vai assinar em `{ signLink, signerId, expiresAt }`. É o link que a pessoa já tem: chamar de novo devolve a mesma URL, e o link mandado antes (por e-mail ou à mão) continua abrindo. Um link novo só sai quando o atual venceu ou quando o documento é de antes do link estável (veja [Link estável](#link-estável)). Não manda nada a ninguém e fica registrado no histórico como lembrete manual, sem o link.
 
 ### `POST /api/v1/documents/:id/remind`
 
-- No canal `email`, manda um e-mail de lembrete.
-- No canal `link`, faz o mesmo que `/link` e devolve o `signLink` novo.
+- No canal `email`, manda um e-mail de lembrete com o mesmo link do convite.
+- No canal `link`, faz o mesmo que `/link` e devolve o `signLink`.
 
-Resposta: `{ channel, signLink }`.
+Resposta: `{ channel, signLink }`. Nos dois canais `signLink` é o link que a pessoa tem (no canal `email`, o que foi no lembrete).
 
 ### `POST /api/v1/documents/:id/cancel`
 
@@ -171,6 +171,18 @@ Anula o documento, e o link deixa de aceitar assinatura. O corpo é opcional: `{
 ### `GET /api/v1/me`
 
 Mostra a conta e a chave em uso. Serve para testar a configuração.
+
+## Link estável
+
+O link de assinatura não muda até vencer. Copiar o link (`/link`) e lembrar (`/remind`, o lembrete pelo painel ou o automático) usam sempre o link que a pessoa já tem, então o e-mail que o tutor abre depois de receber o link pelo WhatsApp continua funcionando.
+
+- **Quando sai um link novo:** só quando o atual venceu (`signing_token_expires_at`) ou quando não há cópia legível dele. Aí o anterior para de funcionar (`410`). Mudar o prazo do documento não troca o link: ele só passa a valer até o novo prazo.
+- **Correção do signatário:** trocar a pessoa gera link novo, por segurança. O link da pessoa anterior para de funcionar.
+- **Cancelar ou anular:** o link morre, como antes.
+- **Documentos enviados antes desta versão:** o banco só tinha o hash do link, sem cópia. Na primeira vez que o link de um deles é pedido (`/link`, `/remind` ou lembrete), sai um link novo uma única vez, que passa a ser guardado. Daí em diante ele fica estável. O link anterior a essa primeira chamada para de funcionar.
+- **Como é guardado:** além do hash que encontra o signatário (`signing_token_hash`), o PetskySign guarda o token cifrado (AES-256-GCM, `signing_token_encrypted`). A chave vem do ambiente, nunca do banco: é derivada do `BETTER_AUTH_SECRET` por HKDF-SHA256 com um rótulo próprio, diferente da chave do CPF. O token nunca vai para log nem para o histórico.
+- **Trade-off:** antes, nem o banco inteiro dava os links ativos. Agora, quem tiver o banco **e** o `BETTER_AUTH_SECRET` consegue abrir os links ativos (mas com o segredo já conseguiria forjar sessões). Só com o banco vazado, sem a chave do ambiente, os tokens continuam protegidos.
+- **Trocar o `BETTER_AUTH_SECRET`** deixa as cópias ilegíveis: cada signatário com documento aberto recebe um link novo na próxima vez que o link for pedido, como nos documentos antigos.
 
 ## Erros
 

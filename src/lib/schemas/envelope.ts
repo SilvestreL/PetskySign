@@ -79,7 +79,10 @@ export const sendEnvelopeResponseSchema = z.object({
   notifiedSignerName: z.string().trim().min(1).max(160),
   redirectPath: z.string().trim().min(1),
   sentAt: unixTimestampSchema,
-  /** PetskySign: only for a link send, where no invitation is emailed. */
+  /**
+   * PetskySign: for a link send, where no invitation is emailed, and for an
+   * email send that asked for it (the integration API, returnSigningUrl).
+   */
   signingUrl: z.string().url().optional(),
 });
 

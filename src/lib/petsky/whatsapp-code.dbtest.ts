@@ -23,7 +23,7 @@ import {
   ApiDocumentError,
   createApiDocument,
   createApiDocumentSchema,
-  issueNewSigningLink,
+  getDocumentSigningLink,
 } from "./api-documents.ts";
 import { authenticateApiKey, createApiKey } from "./api-keys.ts";
 import { maskPhone, normalizeBrazilMobile } from "./whatsapp.ts";
@@ -335,7 +335,7 @@ test("a link sends at most CODE_SEND_LIMIT codes a day, until the sender sends i
   await sendSignerWhatsappCode(token, { database, sendWhatsapp: fakeSender });
   assert.equal(sent.length, before + 2 * CODE_SEND_LIMIT + 2);
 
-  // Used up again, the sender sending a new link lets the signer ask again.
+  // Used up again, the sender sending the link again lets the signer ask again.
   await database.query(
     `update signers set codes_sent = $2 where signing_token_hash = $1`,
     [hashOpaqueToken(token), CODE_SEND_LIMIT],
@@ -346,7 +346,7 @@ test("a link sends at most CODE_SEND_LIMIT codes a day, until the sender sends i
     isTooManyCodes,
   );
 
-  const renewed = await issueNewSigningLink(
+  const renewed = await getDocumentSigningLink(
     principal,
     documentId,
     context,
