@@ -1,7 +1,7 @@
 "use client";
 
 import { ShieldCheckIcon } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { Brand } from "@/components/layout/brand";
 import { PublicLegalFooter } from "@/components/layout/public-legal-links";
@@ -27,7 +27,7 @@ const METHOD_COPY: Record<Method, { helper: string; label: string }> = {
   },
   // PetskySign: a code sent by WhatsApp to the number the sender has.
   whatsapp_code: {
-    helper: "We send a 6-digit code to your WhatsApp.",
+    helper: "The 6-digit code arrives on your WhatsApp in a few seconds.",
     label: "Code from your WhatsApp",
   },
   // PetskySign: full name and CPF, checked against the CPF the sender has.
@@ -36,6 +36,14 @@ const METHOD_COPY: Record<Method, { helper: string; label: string }> = {
     label: "CPF",
   },
 };
+
+/** Matches EMAIL_CODE_RESEND_SECONDS on the server, which refuses sooner. */
+const RESEND_SECONDS = 60;
+
+/** "0:45" for the resend countdown. */
+function formatCountdown(seconds: number): string {
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
 
 /** "07822016489" as "078.220.164-89" while it is typed. */
 function formatCpfInput(value: string): string {
@@ -72,7 +80,45 @@ export function SignerVerificationScreen({
   );
   const [isChecking, setIsChecking] = useState(false);
   const [isSending, setIsSending] = useState(false);
+  // When the current code was sent (unix seconds), for the resend countdown.
+  const [sentAt, setSentAt] = useState<number | null>(
+    method === "whatsapp_code"
+      ? state.whatsappCodeSentAt
+      : method === "email_code"
+        ? state.emailCodeSentAt
+        : null,
+  );
+  const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
+  const autoSent = useRef(false);
   const base = `/api/signing/${encodeURIComponent(token)}`;
+  const resendIn =
+    sentAt === null ? 0 : Math.max(0, sentAt + RESEND_SECONDS - now);
+
+  useEffect(() => {
+    if (resendIn <= 0) return;
+    const timer = window.setInterval(
+      () => setNow(Math.floor(Date.now() / 1000)),
+      1000,
+    );
+    return () => window.clearInterval(timer);
+  }, [resendIn]);
+
+  // PetskySign: the WhatsApp step comes after the CPF, so whoever reaches it
+  // is the signer, not a link preview. Send the code at once instead of
+  // waiting for a tap; the server sends at most one a minute anyway.
+  useEffect(() => {
+    if (
+      method !== "whatsapp_code" ||
+      state.whatsappCodeSentAt !== null ||
+      autoSent.current
+    ) {
+      return;
+    }
+    autoSent.current = true;
+    void sendCode();
+    // Once, on arrival at this step.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function sendCode() {
     setIsSending(true);
@@ -87,6 +133,8 @@ export function SignerVerificationScreen({
         error?: string;
         maskedEmail?: string;
         maskedPhone?: string;
+        emailCodeSentAt?: number;
+        whatsappCodeSentAt?: number;
       } | null;
 
       if (!response.ok) {
@@ -94,6 +142,11 @@ export function SignerVerificationScreen({
         return;
       }
 
+      const nowSeconds = Math.floor(Date.now() / 1000);
+      setSentAt(
+        payload?.whatsappCodeSentAt ?? payload?.emailCodeSentAt ?? nowSeconds,
+      );
+      setNow(nowSeconds);
       setNotice(
         method === "whatsapp_code"
           ? tr("A code was sent to the WhatsApp {phone}.", {
@@ -268,15 +321,20 @@ export function SignerVerificationScreen({
               </ShellButton>
               {method === "email_code" || method === "whatsapp_code" ? (
                 <ShellButton
+                  disabled={notice !== null && resendIn > 0}
                   loading={isSending}
                   onClick={sendCode}
                   variant="secondary"
                 >
-                  {notice
-                    ? tr("Send a new code")
-                    : method === "whatsapp_code"
-                      ? tr("Send me a code on WhatsApp")
-                      : tr("Email me a code")}
+                  {notice && resendIn > 0
+                    ? tr("Send a new code in {time}", {
+                        time: formatCountdown(resendIn),
+                      })
+                    : notice
+                      ? tr("Send a new code")
+                      : method === "whatsapp_code"
+                        ? tr("Send me a code on WhatsApp")
+                        : tr("Email me a code")}
                 </ShellButton>
               ) : null}
             </div>
