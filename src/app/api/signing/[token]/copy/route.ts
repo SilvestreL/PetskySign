@@ -19,9 +19,10 @@ import {
 } from "@/lib/signer-checks";
 import { resolveAppUrl } from "@/lib/utils/env";
 
-// PetskySign: the CPF again, to download the signed copy from the signing
-// link (signer-completion.ts). Passing sets the same verification cookie the
-// check before signing sets, so the download routes accept this browser.
+// PetskySign: the CPF again, or the code sent by copy/code, to download the
+// signed copy from the signing link (signer-completion.ts). Passing sets the
+// same verification cookie the check before signing sets, so the download
+// routes accept this browser.
 
 type CopyRouteContext = { params: Promise<{ token: string }> };
 
@@ -33,7 +34,7 @@ export async function POST(request: Request, context: CopyRouteContext) {
     category: "signing_verify",
     key: buildRateLimitKey(["signing-copy", token]),
     limit: 10,
-    message: "Too many tries. Wait a few minutes and try again.",
+    message: tr("Too many tries. Wait a few minutes and try again."),
     request,
     windowMs: 15 * 60 * 1000,
   });
@@ -43,12 +44,14 @@ export async function POST(request: Request, context: CopyRouteContext) {
   }
 
   try {
-    await unlockSignerCopy(token, await request.json().catch(() => null), {
-      database: getDb(),
-    });
+    const method = await unlockSignerCopy(
+      token,
+      await request.json().catch(() => null),
+      { database: getDb() },
+    );
 
     const tokenHash = hashOpaqueToken(token);
-    const cookie = buildVerificationCookieValue(tokenHash, ["identity"]);
+    const cookie = buildVerificationCookieValue(tokenHash, [method]);
     const response = NextResponse.json({ ok: true }, { headers: NO_STORE });
 
     response.cookies.set(verificationCookieName(tokenHash), cookie.value, {

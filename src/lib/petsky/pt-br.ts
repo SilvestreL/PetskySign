@@ -394,6 +394,16 @@ export const PT_BR: Readonly<Record<string, string>> = {
     "Confirme seu CPF na página do documento para baixar sua cópia.",
   "Too many wrong tries. Ask the business that sent the document for a copy.":
     "Muitas tentativas erradas. Peça a cópia a quem enviou o documento.",
+  "To download your copy, we send a code to the WhatsApp {phone}.":
+    "Para baixar sua cópia, enviamos um código para o WhatsApp {phone}.",
+  "To download your copy, we send a code to {maskedEmail}.":
+    "Para baixar sua cópia, enviamos um código para {maskedEmail}.",
+  "Confirm the code on the signing page to download your copy.":
+    "Confirme o código na página do documento para baixar sua cópia.",
+  'Your code to download your signed copy of "{title}" is in the next message. It works for {minutes} minutes. Do not share it with anyone.':
+    'Seu código para baixar a cópia assinada de "{title}" está na próxima mensagem. Ele vale por {minutes} minutos. Não passe para ninguém.',
+  "Too many tries. Wait a few minutes and try again.":
+    "Muitas tentativas. Espere alguns minutos e tente de novo.",
   "Confirm your name and CPF before asking for the code.":
     "Confirme seu nome e CPF antes de pedir o código.",
   "Type your full name, first and last.":
