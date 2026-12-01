@@ -7,6 +7,7 @@ import {
   createDraftEnvelope,
 } from "@/lib/envelopes";
 import { getDb } from "@/lib/db/connection";
+import { tr } from "@/lib/petsky/locale";
 import { envelopeTitleSchema } from "@/lib/schemas/common";
 import { logRouteError } from "@/lib/security/logging";
 import {
@@ -26,6 +27,8 @@ import {
   type StorageService,
 } from "@/lib/services/storage";
 import { isPendingUploadKey } from "@/lib/services/storage-keys";
+import { MAX_UPLOAD_SIZE_BYTES } from "@/lib/types/domain";
+import { readLimitedBody } from "@/lib/utils/limited-body";
 
 export async function POST(request: Request) {
   const sessionResult = await requireVerifiedSenderSession(request);
@@ -115,12 +118,37 @@ function invalidRequest(message = "Invalid envelope request.") {
   return NextResponse.json({ error: message }, { status: 400 });
 }
 
+// The whole form: the PDF plus the title and the multipart framing.
+const MAX_FORM_BYTES = MAX_UPLOAD_SIZE_BYTES + 1024 * 1024;
+
 // The PDF arrives in the request itself. Used with local storage; on Vercel
 // a request this size would be refused before it reached the app.
+// PetskySign: read as it arrives and dropped once it is larger than the
+// limit, so a request sent in chunks, with no Content-Length, cannot make
+// the server hold more than that in memory.
 async function readFormRequest(
   request: Request,
 ): Promise<DraftRequest | Response> {
-  const formData = await request.formData().catch(() => null);
+  const declaredLength = Number(request.headers.get("content-length"));
+  const body =
+    Number.isFinite(declaredLength) && declaredLength > MAX_FORM_BYTES
+      ? null
+      : await readLimitedBody(request, MAX_FORM_BYTES).catch(() => undefined);
+
+  if (body === null) {
+    return NextResponse.json(
+      { error: tr("The PDF is larger than 20 MB.") },
+      { status: 413 },
+    );
+  }
+
+  const formData = body
+    ? await new Response(new Blob([body as Uint8Array<ArrayBuffer>]), {
+        headers: { "content-type": request.headers.get("content-type") ?? "" },
+      })
+        .formData()
+        .catch(() => null)
+    : null;
   const parsedTitle = envelopeTitleSchema.safeParse(formData?.get("title"));
   const uploadedFile = formData?.get("file");
 

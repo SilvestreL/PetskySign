@@ -357,17 +357,21 @@ async function withLongTermValidation(
         : null,
     });
 
+    // PetskySign: a signer's certificate names the person (and, in Brazil,
+    // their CPF), so for signers only the count goes to the logs.
     if (result.revoked.length > 0) {
       console.error(
         whose === "seal"
           ? `[seal] A certificate authority says these certificates are revoked: ${result.revoked.join("; ")}. Readers will not accept the seal. Replace SEAL_P12_BASE64.`
-          : `[seal] A certificate authority says these signers' certificates are revoked: ${result.revoked.join("; ")}. Readers will not accept those signatures.`,
+          : `[seal] A certificate authority says ${String(result.revoked.length)} of the signers' certificates are revoked. Readers will not accept those signatures.`,
       );
     }
 
     if (result.problems.length > 0) {
       console.warn(
-        `[seal] Long-term validation is incomplete: ${result.problems.join(" ")}`,
+        whose === "seal"
+          ? `[seal] Long-term validation is incomplete: ${result.problems.join(" ")}`
+          : `[seal] Long-term validation of the signers' certificates is incomplete (${String(result.problems.length)} problems).`,
       );
     }
 

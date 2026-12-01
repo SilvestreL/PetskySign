@@ -806,7 +806,7 @@ export function SigningLiveShell({
         return;
       }
 
-      const fallbackRedirectPath = `${window.location.pathname.replace(/\/$/, "")}/done?title=${encodeURIComponent(record.envelopeTitle)}`;
+      const fallbackRedirectPath = `${window.location.pathname.replace(/\/$/, "")}/done`;
 
       window.location.assign(payload?.redirectPath ?? fallbackRedirectPath);
     } catch {

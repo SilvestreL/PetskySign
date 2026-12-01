@@ -14,6 +14,7 @@ import { getSigningPayloadForToken } from "../signing.ts";
 import {
   ApiDocumentError,
   cancelApiDocument,
+  companyDailyLockKey,
   createApiDocument,
   createApiDocumentSchema,
   getApiDocument,
@@ -82,6 +83,7 @@ async function send(
   owner: ApiKeyPrincipal,
   companyRef: string,
   externalRef = `c-${randomUUID()}`,
+  options: { companyDailyLimit?: number } = {},
 ) {
   const pdf = await PDFDocument.create();
 
@@ -103,6 +105,7 @@ async function send(
     },
     context,
     database,
+    options,
   );
 }
 
@@ -439,4 +442,55 @@ test("when a file cannot be deleted, the document stays and is reported as faile
     ).deleted,
     1,
   );
+});
+
+test("a send waits for another in flight for the same business, then counts it", async () => {
+  const owner = await principal();
+  const limit = 2;
+
+  await send(owner, "casa-corrida", undefined, { companyDailyLimit: limit });
+
+  const other = await send(owner, "casa-de-fora");
+  const client = await database.connect();
+  let pending = true;
+
+  try {
+    // As a send for the same business that has marked its document but not
+    // finished: the second place of the day is taken, not yet committed.
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
+      companyDailyLockKey(owner.user.id, "casa-corrida"),
+    ]);
+    await client.query(
+      "UPDATE envelopes SET company_ref = 'casa-corrida' WHERE id = $1",
+      [other.documentId],
+    );
+
+    const racing = send(owner, "casa-corrida", undefined, {
+      companyDailyLimit: limit,
+    });
+
+    racing.then(
+      () => (pending = false),
+      () => (pending = false),
+    );
+    // Without the lock it would be done (and over the limit) by now.
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    assert.equal(pending, true, "the send waits for the one in flight");
+    await client.query("COMMIT");
+
+    await assert.rejects(
+      racing,
+      (error) => error instanceof ApiDocumentError && error.statusCode === 429,
+    );
+  } finally {
+    client.release();
+  }
+
+  assert.equal(
+    await countRecentCompanyDocuments(owner, "casa-corrida", 86_400, database),
+    limit,
+  );
+  // Another business has its own count.
+  await send(owner, "casa-vizinha", undefined, { companyDailyLimit: 1 });
 });

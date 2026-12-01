@@ -409,6 +409,8 @@ export const PT_BR: Readonly<Record<string, string>> = {
   "Type your full name, first and last.":
     "Digite seu nome completo, com nome e sobrenome.",
   "That CPF is not valid.": "Esse CPF não é válido.",
+  "Too many wrong tries. Try again in {minutes} min.":
+    "Muitas tentativas erradas. Tente de novo em {minutes} min.",
   "Too many wrong tries. Ask whoever sent the document to send it again.":
     "Muitas tentativas erradas. Peça a quem enviou o documento para mandar de novo.",
   "That CPF does not match the one the sender has. 1 try is left.":
@@ -444,6 +446,8 @@ export const PT_BR: Readonly<Record<string, string>> = {
     "Não foi possível enviar o código agora. Tente de novo em um minuto.",
   "Several codes were sent already. Check your WhatsApp.":
     "Já enviamos vários códigos. Confira o seu WhatsApp.",
+  "Too many codes were sent for this document. Try again tomorrow, or talk to whoever sent it.":
+    "Já enviamos muitos códigos para este documento. Tente de novo amanhã ou fale com quem enviou.",
   "Document hashes": "Hash do documento",
   "This record belongs only to the documents with the hashes above.":
     "Este registro pertence única e exclusivamente aos documentos com os hashes acima.",

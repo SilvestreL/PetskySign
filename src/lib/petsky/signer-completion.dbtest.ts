@@ -23,9 +23,15 @@ import {
   recordSignerConsent,
   submitSigningForToken,
 } from "../signing.ts";
+import { CODE_SEND_LIMIT } from "../signer-checks.ts";
 import { createApiDocument, createApiDocumentSchema } from "./api-documents.ts";
 import { authenticateApiKey, createApiKey } from "./api-keys.ts";
-import { hashCpf, IDENTITY_MAX_ATTEMPTS } from "./cpf.ts";
+import {
+  hashCpf,
+  IDENTITY_DAILY_MAX_ATTEMPTS,
+  IDENTITY_MAX_ATTEMPTS,
+  IDENTITY_PAUSE_SECONDS,
+} from "./cpf.ts";
 import {
   CopyUnlockError,
   DOWNLOAD_WINDOW_SECONDS,
@@ -115,7 +121,7 @@ async function sign(token: string) {
     { disclosureVersion: ELECTRONIC_RECORDS_DISCLOSURE_VERSION },
     { database },
   );
-  await submitSigningForToken(
+  return submitSigningForToken(
     token,
     {
       clientTimezoneOffsetMinutes: 180,
@@ -131,6 +137,19 @@ async function sign(token: string) {
     { database },
   );
 }
+
+test("the page after signing is found from the link alone", async () => {
+  const token = await sendDocument();
+  const result = await sign(token);
+
+  // No title or document id in the URL: the page reads them from the link,
+  // so a made-up URL on this domain cannot put words on it.
+  assert.equal(result.redirectPath, `/sign/${token}/done`);
+  assert.equal(
+    (await getSignerCompletionForToken(token, { database }))?.title,
+    "Termo de adesão",
+  );
+});
 
 test("an unknown or empty link finds nothing", async () => {
   assert.equal(
@@ -249,19 +268,60 @@ test("with a CPF on file, the copy asks for it again, with its own tries", async
     unlockSignerCopy(token, { cpf: "111.444.777-35" }, { database }),
     (error) => error instanceof CopyUnlockError && error.statusCode === 400,
   );
-  // The right CPF clears the count; wrong ones then lock the copy.
+  // The right CPF clears the count; wrong ones then pause the copy.
   await unlockSignerCopy(token, { cpf: "529.982.247-25" }, { database });
 
-  for (let index = 0; index < IDENTITY_MAX_ATTEMPTS; index += 1) {
-    await assert.rejects(
-      unlockSignerCopy(token, { cpf: "111.444.777-35" }, { database }),
-      CopyUnlockError,
-    );
+  const now = Math.floor(Date.now() / 1000);
+  const wrong = async (at: number) => {
+    for (let index = 0; index < IDENTITY_MAX_ATTEMPTS; index += 1) {
+      await assert.rejects(
+        unlockSignerCopy(
+          token,
+          { cpf: "111.444.777-35" },
+          { database, now: at },
+        ),
+        CopyUnlockError,
+      );
+    }
+  };
+
+  await wrong(now);
+  await assert.rejects(
+    unlockSignerCopy(token, { cpf: "529.982.247-25" }, { database, now }),
+    (error) =>
+      error instanceof CopyUnlockError &&
+      error.statusCode === 429 &&
+      error.params.minutes === 30,
+  );
+
+  // Half an hour later the signer may try again; after too many wrong CPFs
+  // in a day, the copy stays locked.
+  const pause = IDENTITY_PAUSE_SECONDS;
+
+  await unlockSignerCopy(
+    token,
+    { cpf: "529.982.247-25" },
+    { database, now: now + pause },
+  );
+
+  for (
+    let round = 0;
+    round < IDENTITY_DAILY_MAX_ATTEMPTS / IDENTITY_MAX_ATTEMPTS;
+    round += 1
+  ) {
+    await wrong(now + pause * (round + 1));
   }
 
   await assert.rejects(
-    unlockSignerCopy(token, { cpf: "529.982.247-25" }, { database }),
-    (error) => error instanceof CopyUnlockError && error.statusCode === 429,
+    unlockSignerCopy(
+      token,
+      { cpf: "529.982.247-25" },
+      { database, now: now + pause * 10 },
+    ),
+    (error) =>
+      error instanceof CopyUnlockError &&
+      error.statusCode === 429 &&
+      /Ask the business/.test(error.message),
   );
 });
 
@@ -417,4 +477,42 @@ test("without a CPF or WhatsApp, the copy asks for a new code by email", async (
     await unlockSignerCopy(token, { code }, { database }),
     "email_code",
   );
+});
+
+test("the copy's codes count against the signer's cap of codes a day", async () => {
+  const token = await sendDocument();
+
+  await sign(token);
+
+  const signer = await getSignerCompletionForToken(token, { database });
+
+  assert.ok(signer);
+  // The codes before signing used up the day's codes but one.
+  await database.query(
+    `
+      update signers
+      set
+        require_whatsapp_code = true,
+        whatsapp_phone = '5582996057758',
+        codes_sent = $2,
+        codes_sent_since = extract(epoch from now())::bigint
+      where id = $1
+    `,
+    [signer.signerId, CODE_SEND_LIMIT - 1],
+  );
+
+  const sent: string[] = [];
+  const sendWhatsapp = async (_to: string, text: string) => {
+    sent.push(text);
+  };
+  const now = Math.floor(Date.now() / 1000);
+
+  await sendSignerCopyCode(token, { database, now, sendWhatsapp });
+  assert.equal(sent.length, 2);
+  // A minute later, no more: the last code still works for its 10 minutes.
+  await assert.rejects(
+    sendSignerCopyCode(token, { database, now: now + 61, sendWhatsapp }),
+    isStatus(429),
+  );
+  assert.equal(sent.length, 2);
 });

@@ -182,10 +182,10 @@ Every row added to the site audit trail or to a document's audit trail is also w
 
 Each line has `"source": "signudoc"` and a `type`:
 
-- `"audit"`: a copy of an audit row. `trail` is `site` or `envelope`, and the line carries `event`, `actorEmail`, `actorUserId`, `ipAddress`, `userAgent`, `metadata`, `envelopeId` (for a document), `occurredAt`, and the row's `sequence` and `rowHash`. The database stays the record: the hash matches a line to its row, and a gap in `sequence` shows a line that did not arrive. A change that fails and is rolled back writes no line.
-- `"security"`: a `category` and `message`, with the request's path (signing and download links are redacted), IP address and user, where known.
+- `"audit"`: a copy of an audit row. `trail` is `site` or `envelope`, and the line carries `event`, `actorType`, `actorUserId`, `targetUserId`, `envelopeId` (for a document), the ids in the row's `metadata` (such as `signerId`), `occurredAt`, and the row's `sequence` and `rowHash`. In PetskySign the line leaves out the email address, IP address, user agent and the rest of the metadata (names, CPF, location): the host keeps these logs, and the row in the database has them. The database stays the record: the hash matches a line to its row, and a gap in `sequence` shows a line that did not arrive. A change that fails and is rolled back writes no line.
+- `"security"`: a `category` and `message`, with the request's path (signing and download links are redacted), the IP address with its last part zeroed (`203.0.113.0`) and the user, where known.
 
-`AUDIT_LOG=off` stops the audit lines, if you would rather not have email and IP addresses in your function logs. The trails in the database are the same either way.
+`AUDIT_LOG=off` stops the audit lines. The trails in the database are the same either way.
 
 ### Single sign-on
 

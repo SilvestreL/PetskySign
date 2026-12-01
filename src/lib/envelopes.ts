@@ -3220,11 +3220,15 @@ export async function correctSentEnvelopeSigner(
           identity_cpf_hint = $10,
           identity_cpf_encrypted = $11,
           identity_attempts = 0,
+          identity_attempts_since = NULL,
+          identity_paused_until = NULL,
           whatsapp_phone = $12,
           whatsapp_code_hash = NULL,
           whatsapp_code_expires_at = NULL,
           whatsapp_code_attempts = 0,
           whatsapp_code_sent_at = NULL,
+          codes_sent = 0,
+          codes_sent_since = NULL,
           updated_at = $6
         WHERE id = $7
           AND envelope_id = $8
@@ -3663,7 +3667,7 @@ export async function voidSentEnvelope(
         );
       } catch (error) {
         console.error(
-          `Failed to send void notification for envelope ${envelopeId} to ${signer.email}:`,
+          `Failed to send void notification for envelope ${envelopeId} to signer ${signer.id}:`,
           error,
         );
       }

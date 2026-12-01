@@ -104,6 +104,10 @@ import {
 import {
   checkAccessCode,
   checkEmailCode,
+  CODE_SEND_LIMIT_MESSAGE,
+  CODE_SEND_REFUND_SQL,
+  codeSendCountSql,
+  codeSendLimitReached,
   EMAIL_CODE_MAX_ATTEMPTS,
   EMAIL_CODE_RESEND_SECONDS,
   EMAIL_CODE_TTL_SECONDS,
@@ -117,11 +121,15 @@ import {
 import { intlLocale, tr } from "./petsky/locale.ts";
 import { isLinkPreviewBot } from "./petsky/link-preview.ts";
 import {
-  IDENTITY_MAX_ATTEMPTS,
+  afterWrongCpf,
+  clearCpfTriesSql,
+  countCpfTrySql,
+  type CpfTryOutcome,
   cpfMatches,
   isFullName,
   maskCpf,
   normalizeCpf,
+  refusedCpfTry,
 } from "./petsky/cpf.ts";
 import {
   type DeviceLocation,
@@ -348,21 +356,10 @@ function getSigningDeclineUrl(token: string): string {
   return `/api/signing/${encodeURIComponent(token)}/decline`;
 }
 
-function getSigningDoneRedirectPath(
-  token: string,
-  envelopeTitle: string,
-  envelopeId?: string,
-): string {
-  const searchParams = new URLSearchParams();
-
-  searchParams.set("title", envelopeTitle);
-
-  // PetskySign: the done page shows the business that sent it.
-  if (envelopeId) {
-    searchParams.set("d", envelopeId);
-  }
-
-  return `/sign/${encodeURIComponent(token)}/done?${searchParams.toString()}`;
+// PetskySign: the done page finds the document, its title and the business
+// that sent it from the token alone; nothing it shows comes from the URL.
+function getSigningDoneRedirectPath(token: string): string {
+  return `/sign/${encodeURIComponent(token)}/done`;
 }
 
 function normalizeSenderName(sender: SenderRow): string {
@@ -1416,7 +1413,9 @@ export async function sendSignerEmailCode(
   const branding = await getBranding();
   // Claim the resend window and save the code in one statement, so two
   // tabs cannot both send, leaving one emailed code already replaced.
+  // PetskySign: and count it against the signer's cap (CODE_SEND_LIMIT).
   const presentedTokenHash = hashOpaqueToken(token);
+  const sendCount = codeSendCountSql("$3");
   const claimed = await database.query(
     `
       UPDATE signers
@@ -1424,7 +1423,8 @@ export async function sendSignerEmailCode(
         email_code_hash = $1,
         email_code_expires_at = $2,
         email_code_attempts = 0,
-        email_code_sent_at = $3
+        email_code_sent_at = $3,
+        ${sendCount.set}
       WHERE id = $4
         AND signing_token_hash = $6
         AND (
@@ -1432,6 +1432,7 @@ export async function sendSignerEmailCode(
           OR email_code_sent_at IS NULL
           OR email_code_sent_at <= $5
         )
+        AND ${sendCount.where}
     `,
     [
       issued.hash,
@@ -1462,6 +1463,16 @@ export async function sendSignerEmailCode(
     }
 
     const current = await getSignerCheckState(context.signer.id!, database);
+
+    if (
+      codeSendLimitReached(
+        current,
+        { hash: current.emailCodeHash, sentAt: current.emailCodeSentAt },
+        now,
+      )
+    ) {
+      throw new SigningMutationError(CODE_SEND_LIMIT_MESSAGE, 429);
+    }
 
     return {
       emailCodeSentAt: current.emailCodeSentAt ?? now,
@@ -1505,7 +1516,8 @@ export async function sendSignerEmailCode(
           email_code_hash = NULL,
           email_code_expires_at = NULL,
           email_code_sent_at = NULL,
-          email_code_attempts = 0
+          email_code_attempts = 0,
+          ${CODE_SEND_REFUND_SQL}
         WHERE id = $1 AND email_code_hash = $2
       `,
       [context.signer.id, issued.hash],
@@ -1585,7 +1597,9 @@ export async function sendSignerWhatsappCode(
   const issued = issueEmailCode();
   const presentedTokenHash = hashOpaqueToken(token);
   // Claim the resend window and save the code in one statement, as for the
-  // emailed code, so two tabs cannot both send.
+  // emailed code, so two tabs cannot both send. Counted against the
+  // signer's cap (CODE_SEND_LIMIT) in the same statement.
+  const sendCount = codeSendCountSql("$3");
   const claimed = await database.query(
     `
       UPDATE signers
@@ -1593,7 +1607,8 @@ export async function sendSignerWhatsappCode(
         whatsapp_code_hash = $1,
         whatsapp_code_expires_at = $2,
         whatsapp_code_attempts = 0,
-        whatsapp_code_sent_at = $3
+        whatsapp_code_sent_at = $3,
+        ${sendCount.set}
       WHERE id = $4
         AND signing_token_hash = $6
         AND (
@@ -1601,6 +1616,7 @@ export async function sendSignerWhatsappCode(
           OR whatsapp_code_sent_at IS NULL
           OR whatsapp_code_sent_at <= $5
         )
+        AND ${sendCount.where}
     `,
     [
       issued.hash,
@@ -1614,6 +1630,16 @@ export async function sendSignerWhatsappCode(
 
   if (claimed.rowCount !== 1) {
     const current = await getSignerCheckState(context.signer.id!, database);
+
+    if (
+      codeSendLimitReached(
+        current,
+        { hash: current.whatsappCodeHash, sentAt: current.whatsappCodeSentAt },
+        now,
+      )
+    ) {
+      throw new SigningMutationError(CODE_SEND_LIMIT_MESSAGE, 429);
+    }
 
     return {
       maskedPhone,
@@ -1644,7 +1670,8 @@ export async function sendSignerWhatsappCode(
           whatsapp_code_hash = NULL,
           whatsapp_code_expires_at = NULL,
           whatsapp_code_sent_at = NULL,
-          whatsapp_code_attempts = 0
+          whatsapp_code_attempts = 0,
+          ${CODE_SEND_REFUND_SQL}
         WHERE id = $1 AND whatsapp_code_hash = $2
       `,
       [context.signer.id, issued.hash],
@@ -1676,6 +1703,30 @@ function describeCredentialFailure(result: {
   }
 
   return `That email address or password is not right. ${result.attemptsLeft} ${result.attemptsLeft === 1 ? "try is" : "tries are"} left before the account is locked for signing.`;
+}
+
+/** PetskySign: what the signer reads after a wrong or refused CPF. */
+function identityTryError(outcome: CpfTryOutcome): SigningMutationError {
+  if (outcome.kind === "wrong") {
+    return new SigningMutationError(
+      outcome.left === 1
+        ? tr("That CPF does not match the one the sender has. 1 try is left.")
+        : tr(
+            "That CPF does not match the one the sender has. {count} tries are left.",
+            { count: outcome.left },
+          ),
+      400,
+    );
+  }
+
+  return new SigningMutationError(
+    outcome.kind === "paused"
+      ? tr("Too many wrong tries. Try again in {minutes} min.", {
+          minutes: outcome.minutes,
+        })
+      : "Too many wrong tries. Ask whoever sent the document to send it again.",
+    429,
+  );
 }
 
 export async function verifySignerCheck(
@@ -1751,7 +1802,9 @@ export async function verifySignerCheck(
     }
 
     // Count the try and read the hash in one statement, as for the emailed
-    // code, so parallel guesses cannot share a try.
+    // code, so parallel guesses cannot share a try. Wrong CPFs pause the
+    // check, and too many in a day stop it (countCpfTrySql).
+    const tryCount = countCpfTrySql("identity", "$2");
     const attempt = await database.query<{
       attempts: number;
       hash: string;
@@ -1759,37 +1812,51 @@ export async function verifySignerCheck(
     }>(
       `
         UPDATE signers
-        SET identity_attempts = identity_attempts + 1
+        SET ${tryCount.set}
         WHERE id = $1
           AND signing_token_hash = $3
           AND identity_cpf_hash IS NOT NULL
-          AND identity_attempts < $2
+          AND ${tryCount.where}
         RETURNING
           identity_cpf_hash AS hash,
           identity_cpf_hint AS hint,
           identity_attempts AS attempts
       `,
-      [context.signer.id, IDENTITY_MAX_ATTEMPTS, hashOpaqueToken(token)],
+      [context.signer.id, now, hashOpaqueToken(token)],
     );
     const current = attempt.rows[0];
 
     if (!current) {
-      throw new SigningMutationError(
-        "Too many wrong tries. Ask whoever sent the document to send it again.",
-        429,
+      const refused = await queryOne<{
+        attempts: number;
+        pausedUntil: number | null;
+      }>(
+        database,
+        `
+          SELECT
+            identity_attempts AS attempts,
+            identity_paused_until AS "pausedUntil"
+          FROM signers
+          WHERE id = $1
+        `,
+        [context.signer.id],
       );
+
+      throw identityTryError(refusedCpfTry(refused, now));
     }
 
     passed = cpfMatches(cpf, current.hash);
 
     if (passed) {
+      await database.query(
+        `UPDATE signers SET ${clearCpfTriesSql("identity")} WHERE id = $1`,
+        [context.signer.id],
+      );
       identityEvidence = {
         cpf: current.hint ?? maskCpf(cpf),
         declaredName: parsed.fullName.trim().replace(/\s+/g, " "),
       };
     } else {
-      const left = IDENTITY_MAX_ATTEMPTS - current.attempts;
-
       await recordAuditEvent(
         {
           actorEmail: context.signer.email,
@@ -1803,17 +1870,7 @@ export async function verifySignerCheck(
         database,
       );
 
-      throw new SigningMutationError(
-        left === 1
-          ? tr("That CPF does not match the one the sender has. 1 try is left.")
-          : left > 1
-            ? tr(
-                "That CPF does not match the one the sender has. {count} tries are left.",
-                { count: left },
-              )
-            : "Too many wrong tries. Ask whoever sent the document to send it again.",
-        400,
-      );
+      throw identityTryError(afterWrongCpf(current.attempts));
     }
   } else if (parsed.method === "access_code") {
     passed = checkAccessCode(parsed.code, state.accessCodeHash!);
@@ -3019,18 +3076,14 @@ export async function submitSigningForToken(
         );
       } catch (error) {
         console.error(
-          `Failed to send next signer invitation for envelope ${context.envelope.id} to ${nextSignerDelivery.email}:`,
+          `Failed to send next signer invitation for envelope ${context.envelope.id} to signer ${nextSignerDelivery.id}:`,
           error,
         );
       }
 
       return signingSubmitResponseSchema.parse({
         envelopeId: context.envelope.id,
-        redirectPath: getSigningDoneRedirectPath(
-          token,
-          context.envelope.title,
-          context.envelope.id,
-        ),
+        redirectPath: getSigningDoneRedirectPath(token),
         submittedAt,
       });
     }
@@ -3298,11 +3351,7 @@ export async function submitSigningForToken(
 
     return signingSubmitResponseSchema.parse({
       envelopeId: context.envelope.id,
-      redirectPath: getSigningDoneRedirectPath(
-        token,
-        context.envelope.title,
-        context.envelope.id,
-      ),
+      redirectPath: getSigningDoneRedirectPath(token),
       submittedAt,
     });
   } catch (error) {

@@ -11,15 +11,19 @@ import type pg from "pg";
 import { openTestDatabase } from "../db/test-database.ts";
 import {
   getSigningPayloadForToken,
+  sendSignerEmailCode,
   sendSignerWhatsappCode,
   SigningMutationError,
   SigningVerificationRequiredError,
   verifySignerCheck,
 } from "../signing.ts";
+import { hashOpaqueToken } from "../services/opaque-tokens.ts";
+import { CODE_SEND_LIMIT, CODE_SEND_WINDOW_SECONDS } from "../signer-checks.ts";
 import {
   ApiDocumentError,
   createApiDocument,
   createApiDocumentSchema,
+  issueNewSigningLink,
 } from "./api-documents.ts";
 import { authenticateApiKey, createApiKey } from "./api-keys.ts";
 import { maskPhone, normalizeBrazilMobile } from "./whatsapp.ts";
@@ -73,6 +77,10 @@ function configureEvolution(on: boolean) {
 }
 
 async function send(signer: Record<string, unknown>) {
+  return (await sendWithKey(signer)).token;
+}
+
+async function sendWithKey(signer: Record<string, unknown>) {
   const userId = randomUUID();
 
   createdUsers.push(userId);
@@ -107,7 +115,11 @@ async function send(signer: Record<string, unknown>) {
     database,
   );
 
-  return new URL(result.signLink!).pathname.split("/").pop()!;
+  return {
+    documentId: result.documentId,
+    principal,
+    token: new URL(result.signLink!).pathname.split("/").pop()!,
+  };
 }
 
 async function pending(token: string, verifiedMethods: string[] = []) {
@@ -255,4 +267,120 @@ test("a phone without requireWhatsappCode asks for nothing", async () => {
   const token = await send({ phone: "82996057758" });
 
   assert.deepEqual(await pending(token), []);
+});
+
+/** As if the last code had gone out over a minute ago, so a new one may. */
+async function letNextCodeGo(token: string) {
+  await database.query(
+    `
+      update signers
+      set
+        whatsapp_code_sent_at = whatsapp_code_sent_at - 120,
+        email_code_sent_at = email_code_sent_at - 120
+      where signing_token_hash = $1
+    `,
+    [hashOpaqueToken(token)],
+  );
+}
+
+function isTooManyCodes(error: unknown) {
+  return (
+    error instanceof SigningMutationError &&
+    error.statusCode === 429 &&
+    /Too many codes/.test(error.message)
+  );
+}
+
+test("a link sends at most CODE_SEND_LIMIT codes a day, until the sender sends it again", async () => {
+  configureEvolution(true);
+  const { documentId, principal, token } = await sendWithKey({
+    phone: "82996057758",
+    requireWhatsappCode: true,
+  });
+  const before = sent.length;
+
+  // A send that fails does not count.
+  await assert.rejects(
+    sendSignerWhatsappCode(token, {
+      database,
+      sendWhatsapp: async () => {
+        throw new Error("down");
+      },
+    }),
+    SigningMutationError,
+  );
+
+  for (let index = 0; index < CODE_SEND_LIMIT; index += 1) {
+    await sendSignerWhatsappCode(token, { database, sendWhatsapp: fakeSender });
+    await letNextCodeGo(token);
+  }
+
+  // Two messages per code: the explanation, then the code.
+  assert.equal(sent.length, before + 2 * CODE_SEND_LIMIT);
+  await assert.rejects(
+    sendSignerWhatsappCode(token, { database, sendWhatsapp: fakeSender }),
+    isTooManyCodes,
+  );
+  assert.equal(sent.length, before + 2 * CODE_SEND_LIMIT);
+
+  // A day after the first code, the count starts over.
+  await database.query(
+    `
+      update signers
+      set codes_sent_since = codes_sent_since - $2
+      where signing_token_hash = $1
+    `,
+    [hashOpaqueToken(token), CODE_SEND_WINDOW_SECONDS],
+  );
+  await sendSignerWhatsappCode(token, { database, sendWhatsapp: fakeSender });
+  assert.equal(sent.length, before + 2 * CODE_SEND_LIMIT + 2);
+
+  // Used up again, the sender sending a new link lets the signer ask again.
+  await database.query(
+    `update signers set codes_sent = $2 where signing_token_hash = $1`,
+    [hashOpaqueToken(token), CODE_SEND_LIMIT],
+  );
+  await letNextCodeGo(token);
+  await assert.rejects(
+    sendSignerWhatsappCode(token, { database, sendWhatsapp: fakeSender }),
+    isTooManyCodes,
+  );
+
+  const renewed = await issueNewSigningLink(
+    principal,
+    documentId,
+    context,
+    database,
+  );
+  const newToken = new URL(renewed.signLink).pathname.split("/").pop()!;
+
+  await sendSignerWhatsappCode(newToken, {
+    database,
+    sendWhatsapp: fakeSender,
+  });
+  assert.equal(sent.length, before + 2 * CODE_SEND_LIMIT + 4);
+});
+
+test("the emailed code counts against the same cap", async () => {
+  configureEvolution(false);
+  const token = await send({
+    channel: "link",
+    email: "tutora@example.test",
+    requireEmailCode: true,
+  });
+
+  await database.query(
+    `
+      update signers
+      set codes_sent = $2, codes_sent_since = extract(epoch from now())::bigint
+      where signing_token_hash = $1
+    `,
+    [hashOpaqueToken(token), CODE_SEND_LIMIT - 1],
+  );
+  await sendSignerEmailCode(token, { database });
+  await letNextCodeGo(token);
+  await assert.rejects(
+    sendSignerEmailCode(token, { database }),
+    isTooManyCodes,
+  );
 });

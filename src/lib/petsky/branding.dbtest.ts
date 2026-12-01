@@ -243,8 +243,8 @@ test("signing in Portuguese records the Portuguese consent and a Portuguese cert
     assert.match(String(message.text ?? ""), /Petsky Integração/);
   }
 
-  // The done page is told which document it was, for its branding.
-  assert.match(result.redirectPath, new RegExp(`[?&]d=${sent.documentId}`));
+  // The done page finds the document from the link alone, for its branding.
+  assert.equal(result.redirectPath, `/sign/${token}/done`);
 
   const download = await getSenderEnvelopeDownload(
     owner.user.id,

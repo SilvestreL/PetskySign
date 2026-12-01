@@ -264,9 +264,7 @@ function createCaptureEmailService(
       ),
     );
     await rename(temporaryPath, filePath);
-    console.info(
-      `[email:capture] ${message.template} to ${message.to} -> ${filePath}`,
-    );
+    console.info(`[email:capture] ${message.template} -> ${filePath}`);
 
     return {
       accepted: [message.to],

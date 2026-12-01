@@ -84,7 +84,7 @@ Cria o documento e envia. Aceita dois formatos:
 - Os logos são guardados pelo hash do conteúdo, então o mesmo logo enviado em muitos contratos ocupa espaço uma vez só.
 
 - `signer.cpf` é opcional. Com ele, antes de o documento abrir, o tutor digita o **nome completo e o CPF**, e o CPF precisa ser o mesmo enviado aqui. CPF com dígito verificador errado é recusado no envio.
-  - São 5 tentativas erradas; depois disso, só mandando o documento de novo.
+  - Depois de 5 CPFs errados seguidos, a conferência espera 30 minutos. Com 15 errados em 24 horas, ela só volta quando a casa manda o link de novo (`POST /api/v1/documents/:id/link` ou `/remind`, ou o lembrete pelo painel) ou corrige o signatário. O CPF da cópia assinada segue as mesmas regras, com conta própria; ali, passando das 15, a casa manda a cópia.
   - O PetskySign guarda só um hash do CPF, com chave (o `BETTER_AUTH_SECRET`), e a versão mascarada (`529.***.***-25`).
   - O nome digitado e o CPF mascarado entram no histórico e no certificado.
   - Trocar o `BETTER_AUTH_SECRET` faz o CPF dos documentos ainda não assinados deixar de conferir: reenvie esses documentos.
@@ -92,6 +92,7 @@ Cria o documento e envia. Aceita dois formatos:
   - Precisa de `signer.phone`, um celular brasileiro: `+55 82 99605-7758`, `82996057758` e formatos parecidos. Fixo é recusado.
   - Precisa da Evolution API configurada no PetskySign (`EVOLUTION_API_URL`, `EVOLUTION_API_KEY`, `EVOLUTION_INSTANCE`). Sem isso, o envio do documento é recusado, para não deixar um contrato que ninguém consegue abrir.
   - O código vale 10 minutos, é de uso único, aceita 5 tentativas e pode ser reenviado a cada 60 segundos, igual ao código por e-mail.
+  - Cada tutor recebe no máximo 10 códigos em 24 horas, somando WhatsApp, e-mail e o código da cópia assinada. Mandar o link de novo (`POST /api/v1/documents/:id/link` ou `/remind`, ou o lembrete pelo painel) ou corrigir o signatário zera a conta.
   - Ordem com tudo ligado: código por e-mail, código pelo WhatsApp e depois nome e CPF.
 - `signer.requireEmailCode: true` manda por e-mail um código de uso único que o tutor digita antes de o documento abrir. Precisa de `signer.email`, inclusive no canal `link`. Com CPF e código ligados juntos, o código vem primeiro, como na D4Sign.
 
@@ -322,7 +323,7 @@ O período padrão é o mês corrente, em UTC. Serve para cobrança e para acomp
 
 ### Limite de envios por casa
 
-Cada casa pode enviar até `PETSKY_COMPANY_DAILY_LIMIT` documentos por dia (padrão 200; `0` desliga o limite). A contagem é dos documentos criados nas últimas 24 horas, então envio recusado não gasta a cota. Depois do limite, a resposta é `429` com `retry-after`, e as outras casas continuam enviando normalmente. O limite só vale para envios com `companyRef`. Sem ele, conta apenas o limite geral da chave.
+Cada casa pode enviar até `PETSKY_COMPANY_DAILY_LIMIT` documentos por dia (padrão 200; `0` desliga o limite). A contagem é dos documentos criados nas últimas 24 horas, então envio recusado não gasta a cota. Depois do limite, a resposta é `429` com `retry-after`, e as outras casas continuam enviando normalmente. O limite só vale para envios com `companyRef`. Sem ele, conta apenas o limite geral da chave. Envios simultâneos da mesma casa são contados um de cada vez, então juntos também não passam do limite.
 
 ### Exclusão (LGPD)
 
