@@ -16,6 +16,8 @@ type FieldShellProps = {
   disabled?: boolean;
   error?: string;
   helper?: string;
+  /** Extra classes for the input, such as a large centered code field. */
+  inputClassName?: string;
   /** The on-screen keyboard to show, such as "numeric" for a CPF. */
   inputMode?: "numeric" | "text";
   label: string;
@@ -68,6 +70,7 @@ export function FieldShell({
   error,
   helper,
   ignorePasswordManagers = false,
+  inputClassName,
   inputMode,
   label,
   maxLength,
@@ -98,6 +101,7 @@ export function FieldShell({
         className={cn(
           "read-only:text-muted-foreground",
           error ? "border-(--danger)" : "",
+          inputClassName,
         )}
         disabled={disabled}
         id={inputId}

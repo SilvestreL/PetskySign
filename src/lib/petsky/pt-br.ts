@@ -198,6 +198,10 @@ export const PT_BR: Readonly<Record<string, string>> = {
   "Email me a code": "Enviar código por e-mail",
   "Send a new code": "Reenviar código",
   "Send a new code in {time}": "Reenviar em {time}",
+  "Secure signing": "Assinatura segura",
+  "Step {step} of {count}": "Etapa {step} de {count}",
+  "Electronic signature with legal validity (MP 2.200-2/2001). Your data is protected under the LGPD.":
+    "Assinatura eletrônica com validade jurídica (MP 2.200-2/2001). Seus dados são protegidos pela LGPD.",
   "Step {step} of {count}.": "Etapa {step} de {count}.",
   "The address this document was sent to ({email}).":
     "O e-mail para o qual este documento foi enviado ({email}).",

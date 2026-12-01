@@ -1,6 +1,6 @@
 "use client";
 
-import { ShieldCheckIcon } from "lucide-react";
+import { FileTextIcon, LockIcon, ShieldCheckIcon } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { Brand } from "@/components/layout/brand";
@@ -204,40 +204,77 @@ export function SignerVerificationScreen({
   const copy = METHOD_COPY[method];
   const step = state.required.indexOf(method) + 1;
 
+  const isCode = method === "email_code" || method === "whatsapp_code";
+  const total = state.required.length;
+
   return (
-    <div className="flex min-h-screen flex-col">
-      <header>
-        <div className="page-width flex items-center py-4">
-          <Brand href={null} />
+    <div className="flex min-h-dvh flex-col bg-(--shell-surface) sm:bg-(--shell-wash)">
+      <header className="sticky top-0 z-10 border-b border-(--border) bg-(--shell-surface)/90 backdrop-blur supports-[backdrop-filter]:bg-(--shell-surface)/75">
+        <div className="mx-auto flex w-full max-w-[520px] items-center justify-between gap-3 px-4 py-3">
+          <Brand className="max-h-8" href={null} />
+          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-(--accent-soft) px-2.5 py-1 text-xs font-semibold text-(--accent)">
+            <LockIcon
+              aria-hidden="true"
+              className="size-3.5"
+              strokeWidth={2.4}
+            />
+            {tr("Secure signing")}
+          </span>
         </div>
       </header>
-      <main className="page-width flex flex-1 items-start justify-center py-4 sm:items-center sm:py-10">
+      <main className="mx-auto flex w-full max-w-[520px] flex-1 flex-col px-4 pb-8 pt-5 sm:justify-center sm:py-10">
         <section
-          className="panel w-full max-w-[560px] px-5 py-7 sm:px-10 sm:py-12"
+          className="flex flex-col gap-5 sm:rounded-2xl sm:border sm:border-(--border) sm:bg-(--shell-surface) sm:p-8 sm:shadow-(--shadow-card)"
           data-animate="enter"
         >
-          <span
-            aria-hidden="true"
-            className="inline-flex size-14 items-center justify-center rounded-2xl bg-(--accent-soft) text-(--accent)"
-          >
-            <ShieldCheckIcon className="size-6" strokeWidth={2.2} />
-          </span>
-          <h1 className="mt-6 text-[clamp(1.625rem,4vw,2rem)] font-extrabold leading-tight tracking-[-0.03em] text-(--fg)">
-            {tr("Confirm it's you")}
-          </h1>
-          <p className="mt-3 text-base leading-7 text-(--secondary)">
-            {tr("{sender} asked for a check before you open “{title}”.", {
-              sender: state.senderName,
-              title: state.envelopeTitle,
-            })}
-            {state.required.length > 1
-              ? ` ${tr("Step {step} of {count}.", { count: state.required.length, step })}`
-              : ""}
-          </p>
-          <p className="mt-2 text-sm leading-6 text-(--tertiary)">
-            {tr("This keeps your data safe: only you can open this document.")}
-          </p>
-          <form className="mt-8 grid gap-5" onSubmit={handleSubmit}>
+          {total > 1 ? (
+            <div className="flex flex-col gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wide text-(--tertiary)">
+                {tr("Step {step} of {count}", { count: total, step })}
+              </span>
+              <div aria-hidden="true" className="flex gap-1.5">
+                {state.required.map((item, index) => (
+                  <span
+                    className={`h-1.5 flex-1 rounded-full ${index < step ? "bg-(--accent)" : "bg-(--border)"}`}
+                    key={item}
+                  />
+                ))}
+              </div>
+            </div>
+          ) : null}
+          <div className="flex items-start gap-3">
+            <span
+              aria-hidden="true"
+              className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-(--accent-soft) text-(--accent)"
+            >
+              <ShieldCheckIcon className="size-5" strokeWidth={2.2} />
+            </span>
+            <div className="min-w-0">
+              <h1 className="text-xl font-bold leading-tight tracking-[-0.02em] text-(--fg) sm:text-2xl">
+                {tr("Confirm it's you")}
+              </h1>
+              <p className="mt-1 text-sm leading-6 text-(--secondary)">
+                {tr(
+                  "This keeps your data safe: only you can open this document.",
+                )}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-3 rounded-xl border border-(--border) bg-(--accent-softer) px-3 py-3">
+            <FileTextIcon
+              aria-hidden="true"
+              className="size-5 shrink-0 text-(--tertiary)"
+            />
+            <div className="min-w-0">
+              <p className="line-clamp-2 text-sm font-semibold leading-5 text-(--fg)">
+                {state.envelopeTitle}
+              </p>
+              <p className="truncate text-xs text-(--tertiary)">
+                {tr("Sent by {sender}", { sender: state.senderName })}
+              </p>
+            </div>
+          </div>
+          <form className="flex flex-col gap-4" onSubmit={handleSubmit}>
             {method === "account" ? (
               <FieldShell
                 autoComplete="username"
@@ -272,42 +309,49 @@ export function SignerVerificationScreen({
                     ? "off"
                     : "one-time-code"
               }
-              helper={tr(copy.helper)}
+              helper={isCode && notice ? undefined : tr(copy.helper)}
+              inputClassName={
+                isCode
+                  ? "h-14 text-center text-2xl font-semibold tracking-[0.5em] tabular-nums"
+                  : "h-12 text-base"
+              }
               label={tr(copy.label)}
               inputMode={
-                method === "identity" ||
-                method === "email_code" ||
-                method === "whatsapp_code"
-                  ? "numeric"
-                  : undefined
+                method === "identity" || isCode ? "numeric" : undefined
               }
               name="signer-code"
               onChange={(event) =>
                 setCode(
                   method === "identity"
                     ? formatCpfInput(event.target.value)
-                    : method === "email_code" || method === "whatsapp_code"
+                    : isCode
                       ? // A pasted code may come with spaces or a dash.
                         event.target.value.replace(/\D/g, "").slice(0, 6)
                       : event.target.value,
                 )
               }
-              placeholder={method === "identity" ? "000.000.000-00" : undefined}
+              placeholder={
+                method === "identity"
+                  ? "000.000.000-00"
+                  : isCode
+                    ? "••••••"
+                    : undefined
+              }
               readOnly={false}
               type={method === "account" ? "password" : "text"}
               value={code}
             />
             {notice ? (
-              <p className="notice notice-accent" role="status">
+              <p className="notice notice-accent text-sm" role="status">
                 {notice}
               </p>
             ) : null}
             {error ? (
-              <p className="notice notice-danger" role="alert">
+              <p className="notice notice-danger text-sm" role="alert">
                 {error}
               </p>
             ) : null}
-            <div className="flex flex-col gap-3 sm:flex-row">
+            <div className="flex flex-col gap-2">
               <ShellButton
                 disabled={
                   code.trim().length === 0 ||
@@ -319,7 +363,7 @@ export function SignerVerificationScreen({
               >
                 {tr("Continue")}
               </ShellButton>
-              {method === "email_code" || method === "whatsapp_code" ? (
+              {isCode ? (
                 <ShellButton
                   disabled={notice !== null && resendIn > 0}
                   loading={isSending}
@@ -339,6 +383,12 @@ export function SignerVerificationScreen({
               ) : null}
             </div>
           </form>
+          <p className="flex items-start gap-2 text-xs leading-5 text-(--tertiary)">
+            <LockIcon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+            {tr(
+              "Electronic signature with legal validity (MP 2.200-2/2001). Your data is protected under the LGPD.",
+            )}
+          </p>
         </section>
       </main>
       <PublicLegalFooter />
