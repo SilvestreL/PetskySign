@@ -69,10 +69,14 @@ type DownloadFileType = "evidence" | "signed";
 type EnvelopeDetailSigner = {
   color?: string;
   email: string;
+  /** PetskySign: a correction gives the new person's CPF. */
+  hasCpf?: boolean;
   id: string;
   metaLabel: string;
   name: string;
   order: number;
+  /** PetskySign: a correction gives the new person's WhatsApp number. */
+  requireWhatsappCode?: boolean;
   status: SignerStatus;
   statusDateLabel?: string;
   tint?: string;
@@ -320,8 +324,10 @@ export function EnvelopeDetailShell({
   }
 
   async function handleConfirmCorrectSigner(next: {
+    cpf?: string;
     email: string;
     name: string;
+    phone?: string;
   }) {
     if (!correctingSigner) {
       return;
@@ -906,6 +912,8 @@ export function EnvelopeDetailShell({
 
       {activeModal === "correct-signer" && correctingSigner ? (
         <CorrectSignerDialog
+          asksCpf={correctingSigner.hasCpf === true}
+          asksPhone={correctingSigner.requireWhatsappCode === true}
           email={correctingSigner.email}
           errorMessage={actionError}
           name={correctingSigner.name}
@@ -1254,15 +1262,26 @@ function RemindersDialog({
 }
 
 type CorrectSignerDialogProps = {
+  /** PetskySign: the sender sent a CPF to check; ask for the new person's. */
+  asksCpf?: boolean;
+  /** PetskySign: a code goes by WhatsApp; ask for the new person's number. */
+  asksPhone?: boolean;
   email: string;
   errorMessage?: string | null;
   name: string;
   onCancel: () => void;
-  onConfirm: (next: { email: string; name: string }) => void | Promise<void>;
+  onConfirm: (next: {
+    cpf?: string;
+    email: string;
+    name: string;
+    phone?: string;
+  }) => void | Promise<void>;
   processing?: boolean;
 };
 
 function CorrectSignerDialog({
+  asksCpf = false,
+  asksPhone = false,
   email,
   errorMessage,
   name,
@@ -1272,6 +1291,9 @@ function CorrectSignerDialog({
 }: CorrectSignerDialogProps) {
   const [nextName, setNextName] = useState(name);
   const [nextEmail, setNextEmail] = useState(email);
+  // Never filled in: the previous person's CPF and number do not carry over.
+  const [nextCpf, setNextCpf] = useState("");
+  const [nextPhone, setNextPhone] = useState("");
 
   return (
     <Dialog
@@ -1323,6 +1345,50 @@ function CorrectSignerDialog({
             />
           </label>
 
+          {asksCpf ? (
+            <label className="grid gap-1.5">
+              <span className="text-[0.8125rem] font-semibold text-(--secondary)">
+                {tr("CPF")}
+              </span>
+              <input
+                autoComplete="off"
+                className="field-input"
+                disabled={processing}
+                inputMode="numeric"
+                onChange={(event) => setNextCpf(event.target.value)}
+                placeholder="000.000.000-00"
+                value={nextCpf}
+              />
+              <span className="text-xs leading-5 text-(--tertiary)">
+                {tr(
+                  "The person who will sign confirms this CPF. The previous one is discarded.",
+                )}
+              </span>
+            </label>
+          ) : null}
+
+          {asksPhone ? (
+            <label className="grid gap-1.5">
+              <span className="text-[0.8125rem] font-semibold text-(--secondary)">
+                {tr("WhatsApp mobile number")}
+              </span>
+              <input
+                autoComplete="off"
+                className="field-input"
+                disabled={processing}
+                inputMode="tel"
+                onChange={(event) => setNextPhone(event.target.value)}
+                placeholder="(82) 99999-9999"
+                value={nextPhone}
+              />
+              <span className="text-xs leading-5 text-(--tertiary)">
+                {tr(
+                  "The code to sign goes to this number. The previous one is discarded.",
+                )}
+              </span>
+            </label>
+          ) : null}
+
           {errorMessage ? (
             <div className="notice notice-danger" role="alert">
               <p>{errorMessage}</p>
@@ -1339,7 +1405,17 @@ function CorrectSignerDialog({
             </ShellButton>
             <ShellButton
               loading={processing}
-              onClick={() => onConfirm({ email: nextEmail, name: nextName })}
+              onClick={() =>
+                onConfirm({
+                  email: nextEmail,
+                  name: nextName,
+                  // Left empty, the server says which one is missing.
+                  ...(asksCpf && nextCpf.trim() ? { cpf: nextCpf } : {}),
+                  ...(asksPhone && nextPhone.trim()
+                    ? { phone: nextPhone }
+                    : {}),
+                })
+              }
             >
               {processing ? tr("Saving...") : tr("Save")}
             </ShellButton>

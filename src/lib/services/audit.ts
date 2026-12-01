@@ -51,6 +51,12 @@ export function describeSignerCorrectedEvent(
     email !== null &&
     previousEmail.toLowerCase() === email.toLowerCase();
 
+  // PetskySign: same name and email, so only the CPF or WhatsApp number
+  // changed (an unchanged correction records nothing).
+  if (sameName && sameEmail) {
+    return "Signer's CPF or WhatsApp number corrected";
+  }
+
   if (sameName && previousEmail && email) {
     return `Signer email corrected from ${previousEmail} to ${email}`;
   }
@@ -62,9 +68,11 @@ export function describeSignerCorrectedEvent(
   // Recipient certificates strip addresses. Name-only wording still holds;
   // an email-only change has to be named without the addresses themselves.
   if (!previousEmail && !email && previousName && name) {
-    return previousName === name
-      ? "Signer email was corrected"
-      : `Signer name corrected from ${previousName} to ${name}`;
+    return previousName !== name
+      ? `Signer name corrected from ${previousName} to ${name}`
+      : metadata?.identityCorrected === true
+        ? "Signer's email, CPF or WhatsApp number corrected"
+        : "Signer email was corrected";
   }
 
   return `Signer corrected from ${formatSignerPerson(previousName, previousEmail)} to ${formatSignerPerson(name, email)}`;
