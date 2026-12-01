@@ -444,6 +444,8 @@ export const PT_BR: Readonly<Record<string, string>> = {
     "Não foi possível enviar o código agora. Tente de novo em um minuto.",
   "Several codes were sent already. Check your WhatsApp.":
     "Já enviamos vários códigos. Confira o seu WhatsApp.",
+  "Too many codes were sent for this document. Try again tomorrow, or talk to whoever sent it.":
+    "Já enviamos muitos códigos para este documento. Tente de novo amanhã ou fale com quem enviou.",
   "Document hashes": "Hash do documento",
   "This record belongs only to the documents with the hashes above.":
     "Este registro pertence única e exclusivamente aos documentos com os hashes acima.",

@@ -92,6 +92,7 @@ Cria o documento e envia. Aceita dois formatos:
   - Precisa de `signer.phone`, um celular brasileiro: `+55 82 99605-7758`, `82996057758` e formatos parecidos. Fixo é recusado.
   - Precisa da Evolution API configurada no PetskySign (`EVOLUTION_API_URL`, `EVOLUTION_API_KEY`, `EVOLUTION_INSTANCE`). Sem isso, o envio do documento é recusado, para não deixar um contrato que ninguém consegue abrir.
   - O código vale 10 minutos, é de uso único, aceita 5 tentativas e pode ser reenviado a cada 60 segundos, igual ao código por e-mail.
+  - Cada tutor recebe no máximo 10 códigos em 24 horas, somando WhatsApp, e-mail e o código da cópia assinada. Mandar o link de novo (`POST /api/v1/documents/:id/link` ou `/remind`, ou o lembrete pelo painel) ou corrigir o signatário zera a conta.
   - Ordem com tudo ligado: código por e-mail, código pelo WhatsApp e depois nome e CPF.
 - `signer.requireEmailCode: true` manda por e-mail um código de uso único que o tutor digita antes de o documento abrir. Precisa de `signer.email`, inclusive no canal `link`. Com CPF e código ligados juntos, o código vem primeiro, como na D4Sign.
 

@@ -43,10 +43,80 @@ export const EMAIL_CODE_RESEND_SECONDS = 60;
 const VERIFICATION_COOKIE_TTL_SECONDS = 8 * 60 * 60;
 const COOKIE_CONTEXT = "signudoc/signer-verification/v1";
 
+/**
+ * PetskySign: one-time codes one signer may get in CODE_SEND_WINDOW_SECONDS,
+ * by WhatsApp or email, before signing or for the signed copy, all counted
+ * together. Each is a message on the tutor's phone, sent from the business's
+ * number: a new code a minute alone would let a link send them without end.
+ * The window starts at the first code; the sender correcting the signer or
+ * sending the link again starts over.
+ */
+export const CODE_SEND_LIMIT = 10;
+export const CODE_SEND_WINDOW_SECONDS = 24 * 60 * 60;
+export const CODE_SEND_LIMIT_MESSAGE =
+  "Too many codes were sent for this document. Try again tomorrow, or talk to whoever sent it.";
+
+/**
+ * For the statement that claims a new code: `set` counts it in the signer's
+ * window (a new window once the last one is over) and `where` refuses it
+ * once CODE_SEND_LIMIT went out in the window, in the same statement, so two
+ * requests cannot both take the last one. `now` is the placeholder for the
+ * current time, such as "$3".
+ */
+export function codeSendCountSql(now: string): { set: string; where: string } {
+  const newWindow = `(codes_sent_since IS NULL OR codes_sent_since <= ${now}::bigint - ${String(CODE_SEND_WINDOW_SECONDS)})`;
+
+  return {
+    set: `
+        codes_sent = CASE WHEN ${newWindow} THEN 1 ELSE codes_sent + 1 END,
+        codes_sent_since = CASE
+          WHEN ${newWindow} THEN ${now}::bigint
+          ELSE codes_sent_since
+        END`,
+    where: `(${newWindow} OR codes_sent < ${String(CODE_SEND_LIMIT)})`,
+  };
+}
+
+/** Gives back the count of a code that could not be sent. */
+export const CODE_SEND_REFUND_SQL = "codes_sent = GREATEST(codes_sent - 1, 0)";
+
+/**
+ * PetskySign: what the sender sending the link again on purpose (a manual
+ * reminder, or a new link through the API) gives the signer back: the codes
+ * of the day. For the SET of an UPDATE on signers.
+ */
+export const SENDER_RESEND_RESET_SQL =
+  "codes_sent = 0, codes_sent_since = NULL";
+
+/**
+ * After a claim that changed nothing: whether it was refused for the cap,
+ * rather than because a code from the last minute still works (`lastCode`).
+ */
+export function codeSendLimitReached(
+  state: Pick<SignerCheckState, "codesSent" | "codesSentSince">,
+  lastCode: { hash: string | null; sentAt: number | null },
+  now: number,
+): boolean {
+  const recentCode =
+    lastCode.hash !== null &&
+    lastCode.sentAt !== null &&
+    now - lastCode.sentAt < EMAIL_CODE_RESEND_SECONDS;
+
+  return (
+    !recentCode &&
+    state.codesSentSince !== null &&
+    state.codesSentSince > now - CODE_SEND_WINDOW_SECONDS &&
+    state.codesSent >= CODE_SEND_LIMIT
+  );
+}
+
 export type SignerCheckState = {
   accessCodeHash: string | null;
   /** The account that must sign, for a Part 11 envelope. */
   accountUserId: string | null;
+  /** PetskySign: codes sent in the current window (CODE_SEND_LIMIT). */
+  codesSent: number;
+  codesSentSince: number | null;
   consentedAt: number | null;
   emailCodeAttempts: number;
   emailCodeExpiresAt: number | null;
@@ -77,6 +147,8 @@ export async function getSignerCheckState(
       SELECT
         access_code_hash AS "accessCodeHash",
         user_id AS "accountUserId",
+        codes_sent AS "codesSent",
+        codes_sent_since AS "codesSentSince",
         consented_at AS "consentedAt",
         email_code_attempts AS "emailCodeAttempts",
         email_code_expires_at AS "emailCodeExpiresAt",
@@ -101,6 +173,8 @@ export async function getSignerCheckState(
     row ?? {
       accessCodeHash: null,
       accountUserId: null,
+      codesSent: 0,
+      codesSentSince: null,
       consentedAt: null,
       emailCodeAttempts: 0,
       emailCodeExpiresAt: null,

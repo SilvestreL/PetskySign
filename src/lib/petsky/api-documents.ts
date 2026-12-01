@@ -27,6 +27,7 @@ import {
 import { recordAuditEvent } from "../services/audit.ts";
 import { DocumentImportError } from "../services/document-import.ts";
 import { issueSigningLink } from "../services/signing-links.ts";
+import { SENDER_RESEND_RESET_SQL } from "../signer-checks.ts";
 import type { ApiKeyPrincipal } from "./api-keys.ts";
 import {
   DocumentBrandingError,
@@ -690,7 +691,8 @@ export async function issueNewSigningLink(
           signing_token_hash = $1,
           signing_token_expires_at = $2,
           last_nudged_at = $3,
-          updated_at = $3
+          updated_at = $3,
+          ${SENDER_RESEND_RESET_SQL}
         WHERE id = $4 AND envelope_id = $5
       `,
       [link.tokenHash, link.exp, now, signer.id, documentId],

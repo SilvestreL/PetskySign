@@ -6,6 +6,10 @@ import { withUserEmailLegalFooter } from "../services/email-legal-footer.ts";
 import { hashOpaqueToken } from "../services/opaque-tokens.ts";
 import {
   checkEmailCode,
+  CODE_SEND_LIMIT_MESSAGE,
+  CODE_SEND_REFUND_SQL,
+  codeSendCountSql,
+  codeSendLimitReached,
   EMAIL_CODE_MAX_ATTEMPTS,
   EMAIL_CODE_RESEND_SECONDS,
   EMAIL_CODE_TTL_SECONDS,
@@ -282,7 +286,9 @@ export async function sendSignerCopyCode(
   const destination = completion.copyCodeDestination ?? "";
   const issued = issueEmailCode();
   // Claim the resend window and save the code in one statement, as before
-  // signing, so two tabs cannot both send.
+  // signing, so two tabs cannot both send. The copy's codes count against
+  // the same cap as the ones before signing (CODE_SEND_LIMIT).
+  const sendCount = codeSendCountSql("$3");
   const claimed = await queryOne<{ email: string; phone: string | null }>(
     database,
     `
@@ -291,7 +297,8 @@ export async function sendSignerCopyCode(
         ${column}_hash = $1,
         ${column}_expires_at = $2,
         ${column}_attempts = 0,
-        ${column}_sent_at = $3
+        ${column}_sent_at = $3,
+        ${sendCount.set}
       WHERE signed_link_token_hash = $4
         AND status = 'signed'
         AND (
@@ -299,6 +306,7 @@ export async function sendSignerCopyCode(
           OR ${column}_sent_at IS NULL
           OR ${column}_sent_at <= $5
         )
+        AND ${sendCount.where}
       RETURNING email, whatsapp_phone AS phone
     `,
     [
@@ -311,12 +319,37 @@ export async function sendSignerCopyCode(
   );
 
   if (!claimed) {
-    // A code went out less than a minute ago; that one still works.
-    const current = await queryOne<{ sentAt: string | number | null }>(
+    // A code went out less than a minute ago, and that one still works; or
+    // the signer got all the codes they may have today.
+    const current = await queryOne<{
+      codesSent: number;
+      codesSentSince: number | null;
+      hash: string | null;
+      sentAt: string | number | null;
+    }>(
       database,
-      `SELECT ${column}_sent_at AS "sentAt" FROM signers WHERE id = $1`,
+      `
+        SELECT
+          ${column}_sent_at AS "sentAt",
+          ${column}_hash AS hash,
+          codes_sent AS "codesSent",
+          codes_sent_since AS "codesSentSince"
+        FROM signers
+        WHERE id = $1
+      `,
       [completion.signerId],
     );
+
+    if (
+      current &&
+      codeSendLimitReached(
+        current,
+        { hash: current.hash, sentAt: toNumber(current.sentAt) },
+        now,
+      )
+    ) {
+      throw new CopyUnlockError(CODE_SEND_LIMIT_MESSAGE, 429);
+    }
 
     return {
       codeSentAt: toNumber(current?.sentAt ?? null) ?? now,
@@ -359,7 +392,8 @@ export async function sendSignerCopyCode(
           ${column}_hash = NULL,
           ${column}_expires_at = NULL,
           ${column}_sent_at = NULL,
-          ${column}_attempts = 0
+          ${column}_attempts = 0,
+          ${CODE_SEND_REFUND_SQL}
         WHERE id = $1 AND ${column}_hash = $2
       `,
       [completion.signerId, issued.hash],

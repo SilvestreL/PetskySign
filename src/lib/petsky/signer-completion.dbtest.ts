@@ -23,6 +23,7 @@ import {
   recordSignerConsent,
   submitSigningForToken,
 } from "../signing.ts";
+import { CODE_SEND_LIMIT } from "../signer-checks.ts";
 import { createApiDocument, createApiDocumentSchema } from "./api-documents.ts";
 import { authenticateApiKey, createApiKey } from "./api-keys.ts";
 import { hashCpf, IDENTITY_MAX_ATTEMPTS } from "./cpf.ts";
@@ -417,4 +418,42 @@ test("without a CPF or WhatsApp, the copy asks for a new code by email", async (
     await unlockSignerCopy(token, { code }, { database }),
     "email_code",
   );
+});
+
+test("the copy's codes count against the signer's cap of codes a day", async () => {
+  const token = await sendDocument();
+
+  await sign(token);
+
+  const signer = await getSignerCompletionForToken(token, { database });
+
+  assert.ok(signer);
+  // The codes before signing used up the day's codes but one.
+  await database.query(
+    `
+      update signers
+      set
+        require_whatsapp_code = true,
+        whatsapp_phone = '5582996057758',
+        codes_sent = $2,
+        codes_sent_since = extract(epoch from now())::bigint
+      where id = $1
+    `,
+    [signer.signerId, CODE_SEND_LIMIT - 1],
+  );
+
+  const sent: string[] = [];
+  const sendWhatsapp = async (_to: string, text: string) => {
+    sent.push(text);
+  };
+  const now = Math.floor(Date.now() / 1000);
+
+  await sendSignerCopyCode(token, { database, now, sendWhatsapp });
+  assert.equal(sent.length, 2);
+  // A minute later, no more: the last code still works for its 10 minutes.
+  await assert.rejects(
+    sendSignerCopyCode(token, { database, now: now + 61, sendWhatsapp }),
+    isStatus(429),
+  );
+  assert.equal(sent.length, 2);
 });

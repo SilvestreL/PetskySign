@@ -3225,6 +3225,8 @@ export async function correctSentEnvelopeSigner(
           whatsapp_code_expires_at = NULL,
           whatsapp_code_attempts = 0,
           whatsapp_code_sent_at = NULL,
+          codes_sent = 0,
+          codes_sent_since = NULL,
           updated_at = $6
         WHERE id = $7
           AND envelope_id = $8

@@ -104,6 +104,10 @@ import {
 import {
   checkAccessCode,
   checkEmailCode,
+  CODE_SEND_LIMIT_MESSAGE,
+  CODE_SEND_REFUND_SQL,
+  codeSendCountSql,
+  codeSendLimitReached,
   EMAIL_CODE_MAX_ATTEMPTS,
   EMAIL_CODE_RESEND_SECONDS,
   EMAIL_CODE_TTL_SECONDS,
@@ -1416,7 +1420,9 @@ export async function sendSignerEmailCode(
   const branding = await getBranding();
   // Claim the resend window and save the code in one statement, so two
   // tabs cannot both send, leaving one emailed code already replaced.
+  // PetskySign: and count it against the signer's cap (CODE_SEND_LIMIT).
   const presentedTokenHash = hashOpaqueToken(token);
+  const sendCount = codeSendCountSql("$3");
   const claimed = await database.query(
     `
       UPDATE signers
@@ -1424,7 +1430,8 @@ export async function sendSignerEmailCode(
         email_code_hash = $1,
         email_code_expires_at = $2,
         email_code_attempts = 0,
-        email_code_sent_at = $3
+        email_code_sent_at = $3,
+        ${sendCount.set}
       WHERE id = $4
         AND signing_token_hash = $6
         AND (
@@ -1432,6 +1439,7 @@ export async function sendSignerEmailCode(
           OR email_code_sent_at IS NULL
           OR email_code_sent_at <= $5
         )
+        AND ${sendCount.where}
     `,
     [
       issued.hash,
@@ -1462,6 +1470,16 @@ export async function sendSignerEmailCode(
     }
 
     const current = await getSignerCheckState(context.signer.id!, database);
+
+    if (
+      codeSendLimitReached(
+        current,
+        { hash: current.emailCodeHash, sentAt: current.emailCodeSentAt },
+        now,
+      )
+    ) {
+      throw new SigningMutationError(CODE_SEND_LIMIT_MESSAGE, 429);
+    }
 
     return {
       emailCodeSentAt: current.emailCodeSentAt ?? now,
@@ -1505,7 +1523,8 @@ export async function sendSignerEmailCode(
           email_code_hash = NULL,
           email_code_expires_at = NULL,
           email_code_sent_at = NULL,
-          email_code_attempts = 0
+          email_code_attempts = 0,
+          ${CODE_SEND_REFUND_SQL}
         WHERE id = $1 AND email_code_hash = $2
       `,
       [context.signer.id, issued.hash],
@@ -1585,7 +1604,9 @@ export async function sendSignerWhatsappCode(
   const issued = issueEmailCode();
   const presentedTokenHash = hashOpaqueToken(token);
   // Claim the resend window and save the code in one statement, as for the
-  // emailed code, so two tabs cannot both send.
+  // emailed code, so two tabs cannot both send. Counted against the
+  // signer's cap (CODE_SEND_LIMIT) in the same statement.
+  const sendCount = codeSendCountSql("$3");
   const claimed = await database.query(
     `
       UPDATE signers
@@ -1593,7 +1614,8 @@ export async function sendSignerWhatsappCode(
         whatsapp_code_hash = $1,
         whatsapp_code_expires_at = $2,
         whatsapp_code_attempts = 0,
-        whatsapp_code_sent_at = $3
+        whatsapp_code_sent_at = $3,
+        ${sendCount.set}
       WHERE id = $4
         AND signing_token_hash = $6
         AND (
@@ -1601,6 +1623,7 @@ export async function sendSignerWhatsappCode(
           OR whatsapp_code_sent_at IS NULL
           OR whatsapp_code_sent_at <= $5
         )
+        AND ${sendCount.where}
     `,
     [
       issued.hash,
@@ -1614,6 +1637,16 @@ export async function sendSignerWhatsappCode(
 
   if (claimed.rowCount !== 1) {
     const current = await getSignerCheckState(context.signer.id!, database);
+
+    if (
+      codeSendLimitReached(
+        current,
+        { hash: current.whatsappCodeHash, sentAt: current.whatsappCodeSentAt },
+        now,
+      )
+    ) {
+      throw new SigningMutationError(CODE_SEND_LIMIT_MESSAGE, 429);
+    }
 
     return {
       maskedPhone,
@@ -1644,7 +1677,8 @@ export async function sendSignerWhatsappCode(
           whatsapp_code_hash = NULL,
           whatsapp_code_expires_at = NULL,
           whatsapp_code_sent_at = NULL,
-          whatsapp_code_attempts = 0
+          whatsapp_code_attempts = 0,
+          ${CODE_SEND_REFUND_SQL}
         WHERE id = $1 AND whatsapp_code_hash = $2
       `,
       [context.signer.id, issued.hash],

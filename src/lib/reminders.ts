@@ -17,6 +17,7 @@ import {
 } from "./schemas/envelope.ts";
 import { type SignerRecord } from "./schemas/signer.ts";
 import { getBranding } from "./settings.ts";
+import { SENDER_RESEND_RESET_SQL } from "./signer-checks.ts";
 import {
   lockEnvelopeAuditChain,
   recordAuditEvent,
@@ -431,6 +432,15 @@ async function persistReminder(
       throw new ReminderMutationError(
         "This envelope is no longer waiting on a signer.",
         409,
+      );
+    }
+
+    // PetskySign: the sender sending the link again on purpose lets the
+    // signer start over (signer-checks.ts). An automatic reminder does not.
+    if (request.kind === "manual") {
+      await tx.query(
+        `UPDATE signers SET ${SENDER_RESEND_RESET_SQL} WHERE id = $1`,
+        [persistedSigner.id],
       );
     }
 
