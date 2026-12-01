@@ -300,7 +300,7 @@ test("after too many wrong CPFs, even the right one waits 30 minutes", async () 
   );
 });
 
-test("too many wrong CPFs in a day stop the check until the sender sends the link again", async () => {
+test("too many wrong CPFs in a day stop the check until the sender sends a new link", async () => {
   const { documentId, principal, token } = await send({ cpf: CPF });
 
   for (
@@ -317,6 +317,31 @@ test("too many wrong CPFs in a day stop the check until the sender sends the lin
     /Ask whoever sent the document to send it again/,
   );
 
+  // The same link given out again does not: whoever holds the API key would
+  // otherwise get fresh tries with every call (stable-signing-link.ts).
+  const same = await getDocumentSigningLink(
+    principal,
+    documentId,
+    context,
+    database,
+  );
+
+  assert.equal(new URL(same.signLink).pathname.split("/").pop(), token);
+  await assert.rejects(
+    verify(token, { cpf: CPF, fullName: "Tutora Identidade" }),
+    /Ask whoever sent the document to send it again/,
+  );
+
+  // Once the link has ended, the new one lets the signer start over.
+  await database.query(
+    `
+      update signers
+      set signing_token_expires_at = extract(epoch from now())::bigint - 60
+      where signing_token_hash = $1
+    `,
+    [hashOpaqueToken(token)],
+  );
+
   const renewed = await getDocumentSigningLink(
     principal,
     documentId,
@@ -324,6 +349,8 @@ test("too many wrong CPFs in a day stop the check until the sender sends the lin
     database,
   );
   const newToken = new URL(renewed.signLink).pathname.split("/").pop()!;
+
+  assert.notEqual(newToken, token);
 
   assert.deepEqual(
     await verify(newToken, { cpf: CPF, fullName: "Tutora Identidade" }),

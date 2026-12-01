@@ -436,9 +436,11 @@ async function persistReminder(
       );
     }
 
-    // PetskySign: the sender sending the link again on purpose lets the
-    // signer start over (signer-checks.ts). An automatic reminder does not.
-    if (request.kind === "manual") {
+    // PetskySign: the sender sending a new link on purpose lets the signer
+    // start over (signer-checks.ts). The same link sent again does not, nor
+    // does an automatic reminder: a reminder by hand would otherwise give
+    // the signer fresh CPF tries each time.
+    if (request.kind === "manual" && link.issued) {
       await tx.query(
         `UPDATE signers SET ${SENDER_RESEND_RESET_SQL} WHERE id = $1`,
         [persistedSigner.id],

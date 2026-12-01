@@ -22,6 +22,10 @@ import { authSecretKey, openSealedText, sealText } from "./sealed-text.ts";
  * changed (a correction always makes one, in envelopes.ts). Voiding,
  * signing and declining clear both columns, so the link dies with them.
  *
+ * Only a new link lets the signer start over (codes and CPF tries,
+ * signer-checks.ts). The same link given out again resets nothing, or
+ * whoever holds the API key would get fresh CPF tries with every call.
+ *
  * The key comes from the environment: HKDF-SHA256 of the auth secret
  * (BETTER_AUTH_SECRET) with this use's own label, so it is neither the auth
  * secret nor the CPF's key (cpf.ts). A leaked database without the

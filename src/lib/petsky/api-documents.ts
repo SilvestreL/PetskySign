@@ -676,7 +676,12 @@ type CurrentSignerRow = {
  * hold, so a link sent before (by email or by hand) keeps working. A new one
  * is made only when that one ended or no copy of it was kept
  * (stable-signing-link.ts). Nothing is emailed: the caller passes the link
- * on. Recorded in the audit trail as a manual reminder, without the link.
+ * on.
+ *
+ * Giving out the same link again changes nothing and is not recorded.
+ * Only a new link counts as the sender sending it again on purpose: it is
+ * recorded as a manual reminder (without the link), and the signer's codes
+ * and CPF tries of the day start over (signer-checks.ts).
  */
 export async function getDocumentSigningLink(
   principal: ApiKeyPrincipal,
@@ -750,43 +755,45 @@ export async function getDocumentSigningLink(
       );
     }
 
-    // Asking for the link is sending it again on purpose: the signer's
-    // codes and CPF tries of the day start over (signer-checks.ts).
-    await tx.query(
-      `
-        UPDATE signers
-        SET
-          last_nudged_at = $1,
-          updated_at = $1,
-          ${SENDER_RESEND_RESET_SQL}
-        WHERE id = $2 AND envelope_id = $3
-      `,
-      [now, signer.id, documentId],
-    );
-    await tx.query(`UPDATE envelopes SET updated_at = $1 WHERE id = $2`, [
-      now,
-      documentId,
-    ]);
-    await recordAuditEvent(
-      {
-        actorEmail: principal.user.email,
-        actorType: "sender",
-        createdAt: now,
-        envelopeId: documentId,
-        event: "reminded_manual",
-        ipAddress: context.ipAddress,
-        metadata: {
-          deliveryChannel: "link",
-          newLink: link.issued,
-          signerEmail: signer.email,
-          signerId: signer.id,
-          signerName: signer.name,
-          signerOrder: signer.signOrder,
+    // The same link given out again resets nothing: otherwise whoever holds
+    // the API key would get the signer fresh CPF tries with every call.
+    if (link.issued) {
+      await tx.query(
+        `
+          UPDATE signers
+          SET
+            last_nudged_at = $1,
+            updated_at = $1,
+            ${SENDER_RESEND_RESET_SQL}
+          WHERE id = $2 AND envelope_id = $3
+        `,
+        [now, signer.id, documentId],
+      );
+      await tx.query(`UPDATE envelopes SET updated_at = $1 WHERE id = $2`, [
+        now,
+        documentId,
+      ]);
+      await recordAuditEvent(
+        {
+          actorEmail: principal.user.email,
+          actorType: "sender",
+          createdAt: now,
+          envelopeId: documentId,
+          event: "reminded_manual",
+          ipAddress: context.ipAddress,
+          metadata: {
+            deliveryChannel: "link",
+            newLink: true,
+            signerEmail: signer.email,
+            signerId: signer.id,
+            signerName: signer.name,
+            signerOrder: signer.signOrder,
+          },
+          userAgent: context.userAgent,
         },
-        userAgent: context.userAgent,
-      },
-      tx,
-    );
+        tx,
+      );
+    }
 
     return {
       expiresAt: iso(envelope.expiresAt),

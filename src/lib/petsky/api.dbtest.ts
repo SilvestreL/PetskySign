@@ -301,12 +301,13 @@ test("a reminder on the link channel gives back the link the signer holds", asyn
   // The link sent before still opens (stable-signing-link.ts).
   await getSigningPayloadForToken(tokenFromLink(sent.signLink!), { database });
 
+  // Nothing was sent and the link is the same: not a reminder to record.
   const audit = await database.query(
     `select count(*)::int as n from audit_events where envelope_id = $1 and event = 'reminded_manual'`,
     [sent.documentId],
   );
 
-  assert.equal(audit.rows[0].n, 1);
+  assert.equal(audit.rows[0].n, 0);
 });
 
 test("a cancelled document stops accepting its link, and cancelling twice is fine", async () => {
