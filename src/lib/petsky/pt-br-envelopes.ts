@@ -150,6 +150,7 @@ export const PT_BR_ENVELOPES: Readonly<Record<string, string>> = {
   "Part 11 mode is on. The meaning is printed beside the signature with the signer's name and the time. The signer needs an account here with a confirmed email address, and an administrator must have confirmed who they are.":
     "O modo Part 11 está ligado. O significado sai impresso ao lado da assinatura, com o nome do signatário e o horário. O signatário precisa de uma conta aqui com e-mail confirmado, e um administrador precisa ter confirmado quem ele é.",
   "PDF only - 20 MB max": "Só PDF - até 20 MB",
+  "The PDF is larger than 20 MB.": "O PDF passa de 20 MB.",
   Pending: "Pendente",
   "Petsky signatures": "Assinatura Petsky",
   "Pick a field, then click the page to place it for the selected signer.":
