@@ -3,7 +3,7 @@
 import { FileTextIcon } from "lucide-react";
 import { useEffect, useRef } from "react";
 
-import { Brand } from "@/components/layout/brand";
+import { SignerHeader } from "@/components/signing/signer-house-identity";
 import { PublicLegalFooter } from "@/components/layout/public-legal-links";
 
 /** A signing link's end state: a heading and one line, with no document. */
@@ -31,11 +31,7 @@ export function SigningStateScreen({
 
   return (
     <div className="flex min-h-screen flex-col">
-      <header>
-        <div className="page-width flex items-center py-4">
-          <Brand href={null} />
-        </div>
-      </header>
+      <SignerHeader />
       <main className="page-width flex flex-1 items-center justify-center py-10">
         <section
           className="panel w-full max-w-[640px] px-6 py-12 text-center sm:px-12 sm:py-14"

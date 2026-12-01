@@ -1,6 +1,6 @@
 "use client";
 
-import { Brand } from "@/components/layout/brand";
+import { SignerHeader } from "@/components/signing/signer-house-identity";
 import { PublicLegalFooter } from "@/components/layout/public-legal-links";
 import { useBranding } from "@/components/layout/branding-provider";
 import { tr } from "@/lib/petsky/locale";
@@ -46,11 +46,7 @@ export function SigningDoneShell({
 
   return (
     <div className="flex min-h-screen flex-col">
-      <header>
-        <div className="page-width flex items-center py-4">
-          <Brand href={null} />
-        </div>
-      </header>
+      <SignerHeader />
 
       <main className="page-width flex flex-1 items-center justify-center py-10">
         <section

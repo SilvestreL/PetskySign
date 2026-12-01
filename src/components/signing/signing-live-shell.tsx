@@ -14,7 +14,7 @@ import {
   PdfPageCanvas,
   type PdfPageRenderState,
 } from "@/components/envelopes/pdf-page-canvas";
-import { Brand } from "@/components/layout/brand";
+import { SignerHouseIdentity } from "@/components/signing/signer-house-identity";
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -1025,7 +1025,7 @@ export function SigningLiveShell({
       <header className="sticky top-0 z-20 bg-[rgba(243,244,248,0.88)] backdrop-blur-md">
         <div className="mx-auto flex w-full max-w-[1320px] items-center justify-between gap-4 px-4 py-3 sm:px-6 sm:py-4">
           <div className="flex min-w-0 items-center gap-5">
-            <Brand href={null} />
+            <SignerHouseIdentity />
             <div className="hidden min-w-0 border-l border-(--border-strong) pl-5 sm:block">
               <p className="truncate text-sm font-bold text-(--fg)">
                 {record.envelopeTitle}
