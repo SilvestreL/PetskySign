@@ -20,32 +20,23 @@ import { cookies } from "next/headers";
 
 type SignDonePageProps = {
   params: Promise<{ token: string }>;
-  searchParams?: Promise<{
-    d?: string | string[];
-    title?: string | string[];
-  }>;
 };
 
-function first(value: string | string[] | undefined): string | undefined {
-  return Array.isArray(value) ? value[0] : value;
-}
-
-export default async function SignDonePage({
-  params,
-  searchParams,
-}: SignDonePageProps) {
+export default async function SignDonePage({ params }: SignDonePageProps) {
   const { token } = await params;
-  const resolvedSearchParams = searchParams ? await searchParams : undefined;
   const database = getDb();
   // PetskySign: what this signer may see and download now, found from their
-  // signing link (signer-completion.ts). The query string is only a fallback
-  // for the title when the link no longer matches a signer.
+  // signing link (signer-completion.ts). Nothing is read from the query
+  // string: a link made up on this domain cannot put a title or another
+  // business's name on this page. A link that matches no signer only gets
+  // the plain confirmation.
   const completion = await getSignerCompletionForToken(token, {
     database,
   }).catch(() => null);
-  const envelopeId = completion?.envelopeId ?? first(resolvedSearchParams?.d);
-  const documentBranding = envelopeId
-    ? await getDocumentBranding(envelopeId, database).catch(() => null)
+  const documentBranding = completion
+    ? await getDocumentBranding(completion.envelopeId, database).catch(
+        () => null,
+      )
     : null;
   const signingBase = `/api/signing/${encodeURIComponent(token)}`;
   const downloadBase = `${signingBase}/download`;
@@ -101,7 +92,7 @@ export default async function SignDonePage({
             : null
         }
         deliveryChannel={documentBranding?.deliveryChannel ?? "email"}
-        envelopeTitle={completion?.title ?? first(resolvedSearchParams?.title)}
+        envelopeTitle={completion?.title ?? null}
       />
     </BrandingProvider>
   );

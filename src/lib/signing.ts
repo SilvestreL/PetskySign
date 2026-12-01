@@ -356,21 +356,10 @@ function getSigningDeclineUrl(token: string): string {
   return `/api/signing/${encodeURIComponent(token)}/decline`;
 }
 
-function getSigningDoneRedirectPath(
-  token: string,
-  envelopeTitle: string,
-  envelopeId?: string,
-): string {
-  const searchParams = new URLSearchParams();
-
-  searchParams.set("title", envelopeTitle);
-
-  // PetskySign: the done page shows the business that sent it.
-  if (envelopeId) {
-    searchParams.set("d", envelopeId);
-  }
-
-  return `/sign/${encodeURIComponent(token)}/done?${searchParams.toString()}`;
+// PetskySign: the done page finds the document, its title and the business
+// that sent it from the token alone; nothing it shows comes from the URL.
+function getSigningDoneRedirectPath(token: string): string {
+  return `/sign/${encodeURIComponent(token)}/done`;
 }
 
 function normalizeSenderName(sender: SenderRow): string {
@@ -3094,11 +3083,7 @@ export async function submitSigningForToken(
 
       return signingSubmitResponseSchema.parse({
         envelopeId: context.envelope.id,
-        redirectPath: getSigningDoneRedirectPath(
-          token,
-          context.envelope.title,
-          context.envelope.id,
-        ),
+        redirectPath: getSigningDoneRedirectPath(token),
         submittedAt,
       });
     }
@@ -3366,11 +3351,7 @@ export async function submitSigningForToken(
 
     return signingSubmitResponseSchema.parse({
       envelopeId: context.envelope.id,
-      redirectPath: getSigningDoneRedirectPath(
-        token,
-        context.envelope.title,
-        context.envelope.id,
-      ),
+      redirectPath: getSigningDoneRedirectPath(token),
       submittedAt,
     });
   } catch (error) {

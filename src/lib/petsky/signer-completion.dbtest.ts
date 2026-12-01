@@ -121,7 +121,7 @@ async function sign(token: string) {
     { disclosureVersion: ELECTRONIC_RECORDS_DISCLOSURE_VERSION },
     { database },
   );
-  await submitSigningForToken(
+  return submitSigningForToken(
     token,
     {
       clientTimezoneOffsetMinutes: 180,
@@ -137,6 +137,19 @@ async function sign(token: string) {
     { database },
   );
 }
+
+test("the page after signing is found from the link alone", async () => {
+  const token = await sendDocument();
+  const result = await sign(token);
+
+  // No title or document id in the URL: the page reads them from the link,
+  // so a made-up URL on this domain cannot put words on it.
+  assert.equal(result.redirectPath, `/sign/${token}/done`);
+  assert.equal(
+    (await getSignerCompletionForToken(token, { database }))?.title,
+    "Termo de adesão",
+  );
+});
 
 test("an unknown or empty link finds nothing", async () => {
   assert.equal(
