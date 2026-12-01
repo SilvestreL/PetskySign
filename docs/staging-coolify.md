@@ -64,6 +64,10 @@ openssl rand -hex 16   # SETUP_TOKEN
 
    Sem `SEAL_P12_*`, o selo é autogerado. Para staging isso basta; o e-CNPJ entra na produção.
 
+   **Só `NEXT_PUBLIC_APP_LOCALE` fica disponível no build.** Nas outras, desmarque **Available at Buildtime**, que o Coolify deixa marcado por padrão. Ele passa as variáveis de build como `ARG` do Dockerfile, e os valores ficam gravados no histórico da imagem (`docker history`). O build não precisa de nenhuma delas: o CI compila sem variável nenhuma.
+
+   No `EVOLUTION_API_KEY`, use o token da instância, e não a chave global da Evolution. O PetskySign só chama `/message/sendText/{instância}`. Com a chave global, quem vazar a variável controla todas as instâncias do servidor.
+
 6. Faça o **Deploy**. O healthcheck do Dockerfile (`/icon.svg`) precisa ficar verde. O primeiro build leva alguns minutos no ARM.
 
 ## 3. Domínio (Cloudflare)
