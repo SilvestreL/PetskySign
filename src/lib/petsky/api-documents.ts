@@ -223,12 +223,30 @@ export type CreatedApiDocument = {
   status: "sent";
 };
 
+/** Window of a business's daily limit (PETSKY_COMPANY_DAILY_LIMIT). */
+export const COMPANY_DAILY_WINDOW_SECONDS = 24 * 60 * 60;
+
+/** Held while a send for one business is counted against its daily limit. */
+export function companyDailyLockKey(userId: string, companyRef: string) {
+  return `petsky-company-daily:${userId}:${companyRef}`;
+}
+
+export function companyDailyLimitMessage(limit: number): string {
+  return `This business reached its limit of ${String(limit)} documents a day.`;
+}
+
 export async function createApiDocument(
   principal: ApiKeyPrincipal,
   input: CreateApiDocumentInput,
   file: { body: Uint8Array; contentType: string | null; filename: string },
   context: RequestContext,
   database: DbPool,
+  {
+    companyDailyLimit = 0,
+  }: {
+    /** Documents one business may send a day; 0 for no limit. */
+    companyDailyLimit?: number;
+  } = {},
 ): Promise<CreatedApiDocument> {
   const userId = principal.user.id;
   // Checked (and the logo stored) before anything else is made.
@@ -243,31 +261,70 @@ export async function createApiDocument(
   const envelopeId = draft.envelope.id;
 
   try {
-    await database.query(
-      `
-        UPDATE envelopes
-        SET
-          external_ref = $1,
-          company_ref = $2,
-          api_key_id = $3,
-          brand_name = $6,
-          brand_color = $7,
-          brand_logo_key = $8,
-          brand_contact = $9
-        WHERE id = $4 AND user_id = $5
-      `,
-      [
-        input.externalRef ?? null,
-        input.companyRef ?? null,
-        principal.keyId,
-        envelopeId,
-        userId,
-        branding?.brandName ?? null,
-        branding?.brandColor ?? null,
-        branding?.brandLogoKey ?? null,
-        branding?.brandContact ?? null,
-      ],
-    );
+    const limited = Boolean(input.companyRef) && companyDailyLimit > 0;
+
+    await withTransaction(async (tx) => {
+      // PetskySign: two sends for the same business at once wait for each
+      // other here, and each counts the documents already marked with the
+      // business, its own included, so together they cannot pass the daily
+      // limit. A draft that fails later is deleted and stops counting.
+      if (limited) {
+        await tx.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
+          companyDailyLockKey(userId, input.companyRef!),
+        ]);
+      }
+
+      await tx.query(
+        `
+          UPDATE envelopes
+          SET
+            external_ref = $1,
+            company_ref = $2,
+            api_key_id = $3,
+            brand_name = $6,
+            brand_color = $7,
+            brand_logo_key = $8,
+            brand_contact = $9
+          WHERE id = $4 AND user_id = $5
+        `,
+        [
+          input.externalRef ?? null,
+          input.companyRef ?? null,
+          principal.keyId,
+          envelopeId,
+          userId,
+          branding?.brandName ?? null,
+          branding?.brandColor ?? null,
+          branding?.brandLogoKey ?? null,
+          branding?.brandContact ?? null,
+        ],
+      );
+
+      if (limited) {
+        const [counted] = await queryMany<{ count: number }>(
+          tx,
+          `
+            SELECT count(*)::int AS count
+            FROM envelopes
+            WHERE user_id = $1
+              AND company_ref = $2
+              AND created_at > $3
+          `,
+          [
+            userId,
+            input.companyRef,
+            Math.floor(Date.now() / 1000) - COMPANY_DAILY_WINDOW_SECONDS,
+          ],
+        );
+
+        if ((counted?.count ?? 0) > companyDailyLimit) {
+          throw new ApiDocumentError(
+            companyDailyLimitMessage(companyDailyLimit),
+            429,
+          );
+        }
+      }
+    }, database);
 
     const signerEmail = input.signer.email ?? placeholderEmailFor(randomUUID());
     const signers = await replaceDraftEnvelopeSigners(

@@ -323,7 +323,7 @@ O período padrão é o mês corrente, em UTC. Serve para cobrança e para acomp
 
 ### Limite de envios por casa
 
-Cada casa pode enviar até `PETSKY_COMPANY_DAILY_LIMIT` documentos por dia (padrão 200; `0` desliga o limite). A contagem é dos documentos criados nas últimas 24 horas, então envio recusado não gasta a cota. Depois do limite, a resposta é `429` com `retry-after`, e as outras casas continuam enviando normalmente. O limite só vale para envios com `companyRef`. Sem ele, conta apenas o limite geral da chave.
+Cada casa pode enviar até `PETSKY_COMPANY_DAILY_LIMIT` documentos por dia (padrão 200; `0` desliga o limite). A contagem é dos documentos criados nas últimas 24 horas, então envio recusado não gasta a cota. Depois do limite, a resposta é `429` com `retry-after`, e as outras casas continuam enviando normalmente. O limite só vale para envios com `companyRef`. Sem ele, conta apenas o limite geral da chave. Envios simultâneos da mesma casa são contados um de cada vez, então juntos também não passam do limite.
 
 ### Exclusão (LGPD)
 

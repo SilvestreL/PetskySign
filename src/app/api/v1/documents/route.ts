@@ -1,5 +1,8 @@
 import { getDb } from "@/lib/db/connection";
 import {
+  ApiDocumentError,
+  COMPANY_DAILY_WINDOW_SECONDS,
+  companyDailyLimitMessage,
   createApiDocument,
   createApiDocumentSchema,
 } from "@/lib/petsky/api-documents";
@@ -19,6 +22,13 @@ function companyDailyLimit(): number {
   const configured = Number(process.env.PETSKY_COMPANY_DAILY_LIMIT);
 
   return Number.isInteger(configured) && configured >= 0 ? configured : 200;
+}
+
+function dailyLimitReached(limit: number): Response {
+  const limited = apiError(companyDailyLimitMessage(limit), 429);
+
+  limited.headers.set("retry-after", "3600");
+  return limited;
 }
 
 /**
@@ -70,33 +80,40 @@ export async function POST(request: Request) {
       const dailyLimit = companyDailyLimit();
 
       // One business cannot use up what the others share. Counted from the
-      // documents actually made, so failed sends cost nothing.
+      // documents actually made, so failed sends cost nothing. Checked here
+      // first, before the PDF is stored, and again while the document is
+      // made, so two sends at once cannot both take the last one.
       if (input.companyRef && dailyLimit > 0) {
         const sentToday = await countRecentCompanyDocuments(
           principal,
           input.companyRef,
-          24 * 60 * 60,
+          COMPANY_DAILY_WINDOW_SECONDS,
           getDb(),
         );
 
         if (sentToday >= dailyLimit) {
-          const limited = apiError(
-            `This business reached its limit of ${dailyLimit} documents a day.`,
-            429,
-          );
-
-          limited.headers.set("retry-after", "3600");
-          return limited;
+          return dailyLimitReached(dailyLimit);
         }
       }
 
-      const created = await createApiDocument(
-        principal,
-        input,
-        read.file,
-        context,
-        getDb(),
-      );
+      let created: Awaited<ReturnType<typeof createApiDocument>>;
+
+      try {
+        created = await createApiDocument(
+          principal,
+          input,
+          read.file,
+          context,
+          getDb(),
+          { companyDailyLimit: dailyLimit },
+        );
+      } catch (error) {
+        if (error instanceof ApiDocumentError && error.statusCode === 429) {
+          return dailyLimitReached(dailyLimit);
+        }
+
+        throw error;
+      }
 
       return apiJson(
         {
