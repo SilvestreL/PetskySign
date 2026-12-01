@@ -14,9 +14,9 @@ import {
   type FormEvent,
 } from "react";
 
-import { useBranding } from "@/components/layout/branding-provider";
 import { PublicLegalFooter } from "@/components/layout/public-legal-links";
 import { FieldShell, ShellButton } from "@/components/shared/form-shell";
+import { SignerHeader } from "@/components/signing/signer-house-identity";
 import { tr } from "@/lib/petsky/locale";
 import type { SigningVerificationState } from "@/lib/schemas/signing";
 
@@ -77,7 +77,6 @@ export function SignerVerificationScreen({
   token: string;
 }) {
   const method = state.pending[0]!;
-  const { logoUrl, productName } = useBranding();
   const [code, setCode] = useState("");
   const [email, setEmail] = useState("");
   const [fullName, setFullName] = useState("");
@@ -254,38 +253,7 @@ export function SignerVerificationScreen({
 
   return (
     <div className="flex min-h-dvh flex-col bg-(--shell-surface) sm:bg-(--shell-wash)">
-      <header className="sticky top-0 z-10 border-b border-(--border) bg-(--shell-surface)/90 backdrop-blur supports-[backdrop-filter]:bg-(--shell-surface)/75">
-        <div className="mx-auto flex w-full max-w-[520px] items-center gap-3 px-4 py-3">
-          {logoUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element -- the house's logo, served by this site
-            <img
-              alt=""
-              className="size-10 shrink-0 rounded-xl border border-(--border) bg-white object-contain p-1"
-              src={logoUrl}
-            />
-          ) : (
-            <span
-              aria-hidden="true"
-              className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-(--accent) text-base font-bold text-white"
-            >
-              {productName.trim().charAt(0).toUpperCase()}
-            </span>
-          )}
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-semibold leading-5 text-(--fg)">
-              {productName}
-            </p>
-            <p className="flex items-center gap-1 text-xs font-medium text-(--accent)">
-              <LockIcon
-                aria-hidden="true"
-                className="size-3"
-                strokeWidth={2.4}
-              />
-              {tr("Secure signing")}
-            </p>
-          </div>
-        </div>
-      </header>
+      <SignerHeader />
       <main className="mx-auto flex w-full max-w-[520px] flex-1 flex-col px-4 pb-8 pt-5 sm:justify-center sm:py-10">
         <section
           className="flex flex-col gap-5 sm:rounded-2xl sm:border sm:border-(--border) sm:bg-(--shell-surface) sm:p-8 sm:shadow-(--shadow-card)"
