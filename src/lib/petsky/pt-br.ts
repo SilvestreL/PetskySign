@@ -409,6 +409,8 @@ export const PT_BR: Readonly<Record<string, string>> = {
   "Type your full name, first and last.":
     "Digite seu nome completo, com nome e sobrenome.",
   "That CPF is not valid.": "Esse CPF não é válido.",
+  "Too many wrong tries. Try again in {minutes} min.":
+    "Muitas tentativas erradas. Tente de novo em {minutes} min.",
   "Too many wrong tries. Ask whoever sent the document to send it again.":
     "Muitas tentativas erradas. Peça a quem enviou o documento para mandar de novo.",
   "That CPF does not match the one the sender has. 1 try is left.":

@@ -3220,6 +3220,8 @@ export async function correctSentEnvelopeSigner(
           identity_cpf_hint = $10,
           identity_cpf_encrypted = $11,
           identity_attempts = 0,
+          identity_attempts_since = NULL,
+          identity_paused_until = NULL,
           whatsapp_phone = $12,
           whatsapp_code_hash = NULL,
           whatsapp_code_expires_at = NULL,

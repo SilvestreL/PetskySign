@@ -84,7 +84,7 @@ Cria o documento e envia. Aceita dois formatos:
 - Os logos são guardados pelo hash do conteúdo, então o mesmo logo enviado em muitos contratos ocupa espaço uma vez só.
 
 - `signer.cpf` é opcional. Com ele, antes de o documento abrir, o tutor digita o **nome completo e o CPF**, e o CPF precisa ser o mesmo enviado aqui. CPF com dígito verificador errado é recusado no envio.
-  - São 5 tentativas erradas; depois disso, só mandando o documento de novo.
+  - Depois de 5 CPFs errados seguidos, a conferência espera 30 minutos. Com 15 errados em 24 horas, ela só volta quando a casa manda o link de novo (`POST /api/v1/documents/:id/link` ou `/remind`, ou o lembrete pelo painel) ou corrige o signatário. O CPF da cópia assinada segue as mesmas regras, com conta própria; ali, passando das 15, a casa manda a cópia.
   - O PetskySign guarda só um hash do CPF, com chave (o `BETTER_AUTH_SECRET`), e a versão mascarada (`529.***.***-25`).
   - O nome digitado e o CPF mascarado entram no histórico e no certificado.
   - Trocar o `BETTER_AUTH_SECRET` faz o CPF dos documentos ainda não assinados deixar de conferir: reenvie esses documentos.

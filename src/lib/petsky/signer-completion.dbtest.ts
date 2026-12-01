@@ -26,7 +26,12 @@ import {
 import { CODE_SEND_LIMIT } from "../signer-checks.ts";
 import { createApiDocument, createApiDocumentSchema } from "./api-documents.ts";
 import { authenticateApiKey, createApiKey } from "./api-keys.ts";
-import { hashCpf, IDENTITY_MAX_ATTEMPTS } from "./cpf.ts";
+import {
+  hashCpf,
+  IDENTITY_DAILY_MAX_ATTEMPTS,
+  IDENTITY_MAX_ATTEMPTS,
+  IDENTITY_PAUSE_SECONDS,
+} from "./cpf.ts";
 import {
   CopyUnlockError,
   DOWNLOAD_WINDOW_SECONDS,
@@ -250,19 +255,60 @@ test("with a CPF on file, the copy asks for it again, with its own tries", async
     unlockSignerCopy(token, { cpf: "111.444.777-35" }, { database }),
     (error) => error instanceof CopyUnlockError && error.statusCode === 400,
   );
-  // The right CPF clears the count; wrong ones then lock the copy.
+  // The right CPF clears the count; wrong ones then pause the copy.
   await unlockSignerCopy(token, { cpf: "529.982.247-25" }, { database });
 
-  for (let index = 0; index < IDENTITY_MAX_ATTEMPTS; index += 1) {
-    await assert.rejects(
-      unlockSignerCopy(token, { cpf: "111.444.777-35" }, { database }),
-      CopyUnlockError,
-    );
+  const now = Math.floor(Date.now() / 1000);
+  const wrong = async (at: number) => {
+    for (let index = 0; index < IDENTITY_MAX_ATTEMPTS; index += 1) {
+      await assert.rejects(
+        unlockSignerCopy(
+          token,
+          { cpf: "111.444.777-35" },
+          { database, now: at },
+        ),
+        CopyUnlockError,
+      );
+    }
+  };
+
+  await wrong(now);
+  await assert.rejects(
+    unlockSignerCopy(token, { cpf: "529.982.247-25" }, { database, now }),
+    (error) =>
+      error instanceof CopyUnlockError &&
+      error.statusCode === 429 &&
+      error.params.minutes === 30,
+  );
+
+  // Half an hour later the signer may try again; after too many wrong CPFs
+  // in a day, the copy stays locked.
+  const pause = IDENTITY_PAUSE_SECONDS;
+
+  await unlockSignerCopy(
+    token,
+    { cpf: "529.982.247-25" },
+    { database, now: now + pause },
+  );
+
+  for (
+    let round = 0;
+    round < IDENTITY_DAILY_MAX_ATTEMPTS / IDENTITY_MAX_ATTEMPTS;
+    round += 1
+  ) {
+    await wrong(now + pause * (round + 1));
   }
 
   await assert.rejects(
-    unlockSignerCopy(token, { cpf: "529.982.247-25" }, { database }),
-    (error) => error instanceof CopyUnlockError && error.statusCode === 429,
+    unlockSignerCopy(
+      token,
+      { cpf: "529.982.247-25" },
+      { database, now: now + pause * 10 },
+    ),
+    (error) =>
+      error instanceof CopyUnlockError &&
+      error.statusCode === 429 &&
+      /Ask the business/.test(error.message),
   );
 });
 

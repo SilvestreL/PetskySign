@@ -83,10 +83,15 @@ export const CODE_SEND_REFUND_SQL = "codes_sent = GREATEST(codes_sent - 1, 0)";
 /**
  * PetskySign: what the sender sending the link again on purpose (a manual
  * reminder, or a new link through the API) gives the signer back: the codes
- * of the day. For the SET of an UPDATE on signers.
+ * of the day and the CPF tries (petsky/cpf.ts). For the SET of an UPDATE on
+ * signers.
  */
-export const SENDER_RESEND_RESET_SQL =
-  "codes_sent = 0, codes_sent_since = NULL";
+export const SENDER_RESEND_RESET_SQL = `
+  codes_sent = 0,
+  codes_sent_since = NULL,
+  identity_attempts = 0,
+  identity_attempts_since = NULL,
+  identity_paused_until = NULL`;
 
 /**
  * After a claim that changed nothing: whether it was refused for the cap,

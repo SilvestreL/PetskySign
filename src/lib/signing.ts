@@ -121,11 +121,15 @@ import {
 import { intlLocale, tr } from "./petsky/locale.ts";
 import { isLinkPreviewBot } from "./petsky/link-preview.ts";
 import {
-  IDENTITY_MAX_ATTEMPTS,
+  afterWrongCpf,
+  clearCpfTriesSql,
+  countCpfTrySql,
+  type CpfTryOutcome,
   cpfMatches,
   isFullName,
   maskCpf,
   normalizeCpf,
+  refusedCpfTry,
 } from "./petsky/cpf.ts";
 import {
   type DeviceLocation,
@@ -1712,6 +1716,30 @@ function describeCredentialFailure(result: {
   return `That email address or password is not right. ${result.attemptsLeft} ${result.attemptsLeft === 1 ? "try is" : "tries are"} left before the account is locked for signing.`;
 }
 
+/** PetskySign: what the signer reads after a wrong or refused CPF. */
+function identityTryError(outcome: CpfTryOutcome): SigningMutationError {
+  if (outcome.kind === "wrong") {
+    return new SigningMutationError(
+      outcome.left === 1
+        ? tr("That CPF does not match the one the sender has. 1 try is left.")
+        : tr(
+            "That CPF does not match the one the sender has. {count} tries are left.",
+            { count: outcome.left },
+          ),
+      400,
+    );
+  }
+
+  return new SigningMutationError(
+    outcome.kind === "paused"
+      ? tr("Too many wrong tries. Try again in {minutes} min.", {
+          minutes: outcome.minutes,
+        })
+      : "Too many wrong tries. Ask whoever sent the document to send it again.",
+    429,
+  );
+}
+
 export async function verifySignerCheck(
   token: string,
   input: unknown,
@@ -1785,7 +1813,9 @@ export async function verifySignerCheck(
     }
 
     // Count the try and read the hash in one statement, as for the emailed
-    // code, so parallel guesses cannot share a try.
+    // code, so parallel guesses cannot share a try. Wrong CPFs pause the
+    // check, and too many in a day stop it (countCpfTrySql).
+    const tryCount = countCpfTrySql("identity", "$2");
     const attempt = await database.query<{
       attempts: number;
       hash: string;
@@ -1793,37 +1823,51 @@ export async function verifySignerCheck(
     }>(
       `
         UPDATE signers
-        SET identity_attempts = identity_attempts + 1
+        SET ${tryCount.set}
         WHERE id = $1
           AND signing_token_hash = $3
           AND identity_cpf_hash IS NOT NULL
-          AND identity_attempts < $2
+          AND ${tryCount.where}
         RETURNING
           identity_cpf_hash AS hash,
           identity_cpf_hint AS hint,
           identity_attempts AS attempts
       `,
-      [context.signer.id, IDENTITY_MAX_ATTEMPTS, hashOpaqueToken(token)],
+      [context.signer.id, now, hashOpaqueToken(token)],
     );
     const current = attempt.rows[0];
 
     if (!current) {
-      throw new SigningMutationError(
-        "Too many wrong tries. Ask whoever sent the document to send it again.",
-        429,
+      const refused = await queryOne<{
+        attempts: number;
+        pausedUntil: number | null;
+      }>(
+        database,
+        `
+          SELECT
+            identity_attempts AS attempts,
+            identity_paused_until AS "pausedUntil"
+          FROM signers
+          WHERE id = $1
+        `,
+        [context.signer.id],
       );
+
+      throw identityTryError(refusedCpfTry(refused, now));
     }
 
     passed = cpfMatches(cpf, current.hash);
 
     if (passed) {
+      await database.query(
+        `UPDATE signers SET ${clearCpfTriesSql("identity")} WHERE id = $1`,
+        [context.signer.id],
+      );
       identityEvidence = {
         cpf: current.hint ?? maskCpf(cpf),
         declaredName: parsed.fullName.trim().replace(/\s+/g, " "),
       };
     } else {
-      const left = IDENTITY_MAX_ATTEMPTS - current.attempts;
-
       await recordAuditEvent(
         {
           actorEmail: context.signer.email,
@@ -1837,17 +1881,7 @@ export async function verifySignerCheck(
         database,
       );
 
-      throw new SigningMutationError(
-        left === 1
-          ? tr("That CPF does not match the one the sender has. 1 try is left.")
-          : left > 1
-            ? tr(
-                "That CPF does not match the one the sender has. {count} tries are left.",
-                { count: left },
-              )
-            : "Too many wrong tries. Ask whoever sent the document to send it again.",
-        400,
-      );
+      throw identityTryError(afterWrongCpf(current.attempts));
     }
   } else if (parsed.method === "access_code") {
     passed = checkAccessCode(parsed.code, state.accessCodeHash!);

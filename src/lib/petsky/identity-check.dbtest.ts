@@ -18,9 +18,19 @@ import {
   submitSigningForToken,
   verifySignerCheck,
 } from "../signing.ts";
-import { createApiDocument, createApiDocumentSchema } from "./api-documents.ts";
+import { hashOpaqueToken } from "../services/opaque-tokens.ts";
+import {
+  createApiDocument,
+  createApiDocumentSchema,
+  issueNewSigningLink,
+} from "./api-documents.ts";
 import { authenticateApiKey, createApiKey } from "./api-keys.ts";
-import { decryptCpf, IDENTITY_MAX_ATTEMPTS, normalizeCpf } from "./cpf.ts";
+import {
+  decryptCpf,
+  IDENTITY_DAILY_MAX_ATTEMPTS,
+  IDENTITY_MAX_ATTEMPTS,
+  normalizeCpf,
+} from "./cpf.ts";
 
 // The identity check (full name and CPF) and the emailed code, sent through
 // the API, against a real Postgres. Run with `npm run test:db`.
@@ -91,6 +101,7 @@ async function send(signer: Record<string, unknown>) {
 
   return {
     documentId: sent.documentId,
+    principal,
     token: new URL(sent.signLink ?? "https://x/sign/none").pathname
       .split("/")
       .pop()!,
@@ -244,19 +255,92 @@ test("with a CPF, the document opens only after the right full name and CPF", as
   );
 });
 
-test("after too many wrong CPFs, even the right one is refused", async () => {
-  const { token } = await send({ cpf: CPF });
+/** As if the pause after the last wrong CPFs were over. */
+async function endPause(token: string) {
+  await database.query(
+    `
+      update signers
+      set identity_paused_until = extract(epoch from now())::bigint - 1
+      where signing_token_hash = $1
+    `,
+    [hashOpaqueToken(token)],
+  );
+}
 
-  for (let index = 0; index < IDENTITY_MAX_ATTEMPTS; index += 1) {
+async function wrongCpfs(token: string, count: number) {
+  for (let index = 0; index < count; index += 1) {
     await assert.rejects(
       verify(token, { cpf: OTHER_CPF, fullName: "Tutora Identidade" }),
       SigningMutationError,
     );
   }
+}
+
+test("after too many wrong CPFs, even the right one waits 30 minutes", async () => {
+  const { token } = await send({ cpf: CPF });
+
+  await wrongCpfs(token, IDENTITY_MAX_ATTEMPTS - 1);
+  await assert.rejects(
+    verify(token, { cpf: OTHER_CPF, fullName: "Tutora Identidade" }),
+    /Try again in 30 min/,
+  );
+  await assert.rejects(
+    verify(token, { cpf: CPF, fullName: "Tutora Identidade" }),
+    (error) =>
+      error instanceof SigningMutationError &&
+      error.statusCode === 429 &&
+      /Try again in (29|30) min/.test(error.message),
+  );
+
+  // Once the pause is over, the real tutor gets in.
+  await endPause(token);
+  assert.deepEqual(
+    await verify(token, { cpf: CPF, fullName: "Tutora Identidade" }),
+    ["identity"],
+  );
+});
+
+test("too many wrong CPFs in a day stop the check until the sender sends the link again", async () => {
+  const { documentId, principal, token } = await send({ cpf: CPF });
+
+  for (
+    let round = 0;
+    round < IDENTITY_DAILY_MAX_ATTEMPTS / IDENTITY_MAX_ATTEMPTS;
+    round += 1
+  ) {
+    await wrongCpfs(token, IDENTITY_MAX_ATTEMPTS);
+    await endPause(token);
+  }
 
   await assert.rejects(
     verify(token, { cpf: CPF, fullName: "Tutora Identidade" }),
-    /Too many wrong tries/,
+    /Ask whoever sent the document to send it again/,
+  );
+
+  const renewed = await issueNewSigningLink(
+    principal,
+    documentId,
+    context,
+    database,
+  );
+  const newToken = new URL(renewed.signLink).pathname.split("/").pop()!;
+
+  assert.deepEqual(
+    await verify(newToken, { cpf: CPF, fullName: "Tutora Identidade" }),
+    ["identity"],
+  );
+});
+
+test("a signer locked for good by the old rule can try again", async () => {
+  const { token } = await send({ cpf: CPF });
+
+  await database.query(
+    `update signers set identity_attempts = $2 where signing_token_hash = $1`,
+    [hashOpaqueToken(token), IDENTITY_MAX_ATTEMPTS],
+  );
+  assert.deepEqual(
+    await verify(token, { cpf: CPF, fullName: "Tutora Identidade" }),
+    ["identity"],
   );
 });
 

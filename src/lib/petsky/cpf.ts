@@ -17,8 +17,99 @@ import { isProduction, resolveAuthSecret } from "../utils/env.ts";
 
 const HASH_CONTEXT = "petskysign/signer-cpf/v1";
 
-/** Wrong tries before the identity check stops accepting answers. */
+/**
+ * Wrong CPFs in a row before the check pauses for IDENTITY_PAUSE_SECONDS.
+ * The same rules hold for the CPF the signed copy asks for (columns
+ * copy_unlock_*), counted apart.
+ */
 export const IDENTITY_MAX_ATTEMPTS = 5;
+export const IDENTITY_PAUSE_SECONDS = 30 * 60;
+/**
+ * Wrong CPFs in IDENTITY_DAY_SECONDS (from the first one) after which the
+ * check stops for good: before signing, until the sender sends the link
+ * again or corrects the signer; for the copy, the business sends it.
+ * A multiple of IDENTITY_MAX_ATTEMPTS, so it falls on a pause.
+ */
+export const IDENTITY_DAILY_MAX_ATTEMPTS = 15;
+export const IDENTITY_DAY_SECONDS = 24 * 60 * 60;
+
+type CpfTryColumns = "copy_unlock" | "identity";
+
+/**
+ * For the statement that counts a CPF try and reads the hash, so parallel
+ * guesses cannot share a try. Every try is counted as a wrong one: `set`
+ * counts it in the day's window and pauses the check on every
+ * IDENTITY_MAX_ATTEMPTS-th; `where` refuses it while paused or once the
+ * day's cap is reached. A right CPF then clears the count
+ * (`clearCpfTriesSql`). `now` is the placeholder for the current time.
+ */
+export function countCpfTrySql(
+  columns: CpfTryColumns,
+  now: string,
+): { set: string; where: string } {
+  const attempts = `${columns}_attempts`;
+  const since = `${columns}_attempts_since`;
+  const pausedUntil = `${columns}_paused_until`;
+  const newDay = `(${since} IS NULL OR ${since} <= ${now}::bigint - ${String(IDENTITY_DAY_SECONDS)})`;
+  const counted = `(CASE WHEN ${newDay} THEN 1 ELSE ${attempts} + 1 END)`;
+
+  return {
+    set: `
+      ${attempts} = ${counted},
+      ${since} = CASE WHEN ${newDay} THEN ${now}::bigint ELSE ${since} END,
+      ${pausedUntil} = CASE
+        WHEN ${counted} % ${String(IDENTITY_MAX_ATTEMPTS)} = 0
+          THEN ${now}::bigint + ${String(IDENTITY_PAUSE_SECONDS)}
+        ELSE NULL
+      END`,
+    where: `
+      ${attempts} < ${String(IDENTITY_DAILY_MAX_ATTEMPTS)}
+      AND (${pausedUntil} IS NULL OR ${pausedUntil} <= ${now}::bigint)`,
+  };
+}
+
+/** Whoever types the right CPF owns it: the count is for guesses. */
+export function clearCpfTriesSql(columns: CpfTryColumns): string {
+  return `${columns}_attempts = 0, ${columns}_attempts_since = NULL, ${columns}_paused_until = NULL`;
+}
+
+export type CpfTryOutcome =
+  | { kind: "blocked" }
+  | { kind: "paused"; minutes: number }
+  | { kind: "wrong"; left: number };
+
+/** After a wrong CPF, counted as try number `attempts` of the day. */
+export function afterWrongCpf(attempts: number): CpfTryOutcome {
+  if (attempts >= IDENTITY_DAILY_MAX_ATTEMPTS) {
+    return { kind: "blocked" };
+  }
+
+  const inRow = attempts % IDENTITY_MAX_ATTEMPTS;
+
+  return inRow === 0
+    ? { kind: "paused", minutes: IDENTITY_PAUSE_SECONDS / 60 }
+    : { kind: "wrong", left: IDENTITY_MAX_ATTEMPTS - inRow };
+}
+
+/** Why a try was refused before it was counted, from the signer's row. */
+export function refusedCpfTry(
+  state: { attempts: number; pausedUntil: number | null } | null,
+  now: number,
+): CpfTryOutcome {
+  if (
+    state &&
+    state.attempts < IDENTITY_DAILY_MAX_ATTEMPTS &&
+    state.pausedUntil !== null &&
+    state.pausedUntil > now
+  ) {
+    return {
+      kind: "paused",
+      minutes: Math.max(1, Math.ceil((state.pausedUntil - now) / 60)),
+    };
+  }
+
+  return { kind: "blocked" };
+}
 
 /** The 11 digits, or null when it is not a valid CPF (check digits too). */
 export function normalizeCpf(input: unknown): string | null {

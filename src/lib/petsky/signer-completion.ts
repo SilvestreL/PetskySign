@@ -18,7 +18,15 @@ import {
   type SignerCheckMethod,
 } from "../signer-checks.ts";
 import { escapeHtml } from "../utils/html.ts";
-import { cpfMatches, IDENTITY_MAX_ATTEMPTS, normalizeCpf } from "./cpf.ts";
+import {
+  afterWrongCpf,
+  clearCpfTriesSql,
+  countCpfTrySql,
+  type CpfTryOutcome,
+  cpfMatches,
+  normalizeCpf,
+  refusedCpfTry,
+} from "./cpf.ts";
 import { displayTimeZone, intlLocale, tr } from "./locale.ts";
 import {
   createWhatsappSender,
@@ -478,7 +486,7 @@ export async function unlockSignerCopy(
   }
 
   if (method === "identity") {
-    await unlockWithCpf(token, input, database);
+    await unlockWithCpf(token, input, database, now);
   } else {
     await unlockWithCode(token, method, input, database, now);
   }
@@ -493,13 +501,15 @@ function readInput(input: unknown, key: "code" | "cpf"): unknown {
 }
 
 /**
- * The CPF again. Same keyed hash as before signing, its own count of tries,
- * counted in the same statement that reads the hash.
+ * The CPF again. Same keyed hash and the same rules as before signing
+ * (pauses, a cap a day), with its own count of tries, counted in the same
+ * statement that reads the hash.
  */
 async function unlockWithCpf(
   token: string,
   input: unknown,
   database: DbExecutor,
+  now: number,
 ): Promise<void> {
   const cpf = normalizeCpf(readInput(input, "cpf"));
 
@@ -507,47 +517,73 @@ async function unlockWithCpf(
     throw new CopyUnlockError("That CPF is not valid.", 400);
   }
 
+  const tokenHash = hashOpaqueToken(token);
+  const tryCount = countCpfTrySql("copy_unlock", "$2");
   const row = await queryOne<{ attempts: number; hash: string; id: string }>(
     database,
     `
       UPDATE signers
-      SET copy_unlock_attempts = copy_unlock_attempts + 1
+      SET ${tryCount.set}
       WHERE signed_link_token_hash = $1
         AND status = 'signed'
         AND identity_cpf_hash IS NOT NULL
-        AND copy_unlock_attempts < $2
+        AND ${tryCount.where}
       RETURNING id, identity_cpf_hash AS hash, copy_unlock_attempts AS attempts
     `,
-    [hashOpaqueToken(token), IDENTITY_MAX_ATTEMPTS],
+    [tokenHash, now],
   );
 
   if (!row) {
-    throw new CopyUnlockError(
-      "Too many wrong tries. Ask the business that sent the document for a copy.",
-      429,
+    const refused = await queryOne<{
+      attempts: number;
+      pausedUntil: number | null;
+    }>(
+      database,
+      `
+        SELECT
+          copy_unlock_attempts AS attempts,
+          copy_unlock_paused_until AS "pausedUntil"
+        FROM signers
+        WHERE signed_link_token_hash = $1
+      `,
+      [tokenHash],
     );
+
+    throw copyCpfError(refusedCpfTry(refused, now));
   }
 
   if (cpfMatches(cpf, row.hash)) {
-    // Whoever types the right CPF owns it: the count is for guesses.
     await database.query(
-      `UPDATE signers SET copy_unlock_attempts = 0 WHERE id = $1`,
+      `UPDATE signers SET ${clearCpfTriesSql("copy_unlock")} WHERE id = $1`,
       [row.id],
     );
     return;
   }
 
-  const left = IDENTITY_MAX_ATTEMPTS - row.attempts;
+  throw copyCpfError(afterWrongCpf(row.attempts));
+}
 
-  throw new CopyUnlockError(
-    left === 0
-      ? "Too many wrong tries. Ask the business that sent the document for a copy."
-      : left === 1
+function copyCpfError(outcome: CpfTryOutcome): CopyUnlockError {
+  if (outcome.kind === "wrong") {
+    return new CopyUnlockError(
+      outcome.left === 1
         ? "That CPF does not match the one the sender has. 1 try is left."
         : "That CPF does not match the one the sender has. {count} tries are left.",
-    left === 0 ? 429 : 400,
-    { count: left },
-  );
+      400,
+      { count: outcome.left },
+    );
+  }
+
+  return outcome.kind === "paused"
+    ? new CopyUnlockError(
+        "Too many wrong tries. Try again in {minutes} min.",
+        429,
+        { minutes: outcome.minutes },
+      )
+    : new CopyUnlockError(
+        "Too many wrong tries. Ask the business that sent the document for a copy.",
+        429,
+      );
 }
 
 /**
