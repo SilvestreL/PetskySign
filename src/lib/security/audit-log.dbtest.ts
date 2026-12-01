@@ -41,7 +41,7 @@ test("a committed audit row is written as one JSON line that matches the row", a
       actorUserId: "user-1",
       event: "sign_in_succeeded",
       ipAddress: "203.0.113.7",
-      metadata: { method: "password" },
+      metadata: { method: "password", targetUserId: "user-2" },
     },
     database,
   );
@@ -54,11 +54,14 @@ test("a committed audit row is written as one JSON line that matches the row", a
   assert.equal(line?.source, "signudoc");
   assert.equal(line?.trail, "site");
   assert.equal(line?.event, "sign_in_succeeded");
-  assert.equal(line?.actorEmail, "pat@acme.com");
-  assert.equal(line?.ipAddress, "203.0.113.7");
+  assert.equal(line?.actorUserId, "user-1");
   assert.equal(line?.sequence, recorded.sequence);
   assert.equal(line?.rowHash, rows[0]?.row_hash);
-  assert.deepEqual(line?.metadata, { method: "password" });
+  // PetskySign: the row keeps the email and IP addresses; the log line only
+  // the ids (logging.ts).
+  assert.equal(line?.actorEmail, undefined);
+  assert.equal(line?.ipAddress, undefined);
+  assert.deepEqual(line?.metadata, { targetUserId: "user-2" });
 });
 
 test("a row that is rolled back is never logged", async (t) => {

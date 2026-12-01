@@ -3087,7 +3087,7 @@ export async function submitSigningForToken(
         );
       } catch (error) {
         console.error(
-          `Failed to send next signer invitation for envelope ${context.envelope.id} to ${nextSignerDelivery.email}:`,
+          `Failed to send next signer invitation for envelope ${context.envelope.id} to signer ${nextSignerDelivery.id}:`,
           error,
         );
       }

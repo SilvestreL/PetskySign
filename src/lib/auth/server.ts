@@ -229,10 +229,7 @@ function sendAuthEmailInBackground(input: {
         to: input.to,
       });
     } catch (error) {
-      console.error(
-        `Failed to send auth email "${input.template}" to ${input.to}:`,
-        error,
-      );
+      console.error(`Failed to send auth email "${input.template}":`, error);
     }
   };
 

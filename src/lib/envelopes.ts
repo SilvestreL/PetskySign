@@ -3667,7 +3667,7 @@ export async function voidSentEnvelope(
         );
       } catch (error) {
         console.error(
-          `Failed to send void notification for envelope ${envelopeId} to ${signer.email}:`,
+          `Failed to send void notification for envelope ${envelopeId} to signer ${signer.id}:`,
           error,
         );
       }

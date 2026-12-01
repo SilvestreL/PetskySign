@@ -12,9 +12,14 @@
 //   "envelope" (audit_events). The database rows stay the record; "sequence"
 //   and "rowHash" match a line to its row and show a gap in what arrived.
 //
-// AUDIT_LOG=off stops the audit lines, for an install that does not want
-// email addresses and IP addresses in its function logs. Security lines
-// are always written.
+// AUDIT_LOG=off stops the audit lines. Security lines are always written.
+//
+// PetskySign: the host keeps these logs (Coolify), outside the rules the
+// audit trail follows, so no line carries personal data. An audit line has
+// the row's ids, event and hash, without the email address, IP address,
+// user agent or the metadata other than ids (names, CPF, location); the row
+// in the database has them. A security line has the IP address with its
+// last part zeroed (maskIpAddress).
 
 type SecurityLogLevel = "error" | "info" | "warn";
 
@@ -80,6 +85,44 @@ export function redactSensitivePath(path: string): string {
   return normalizedPath;
 }
 
+/**
+ * PetskySign: an IP address with its last part zeroed (IPv4 to /24, IPv6 to
+ * /48): enough to tell one network's requests apart in the logs, not to
+ * point at one person. Null for anything that is not an address.
+ */
+export function maskIpAddress(
+  address: string | null | undefined,
+): string | null {
+  const value = address?.trim() ?? "";
+  const ipv4 = /^(?:::ffff:)?(\d{1,3}\.\d{1,3}\.\d{1,3})\.\d{1,3}$/i.exec(
+    value,
+  );
+
+  if (ipv4) {
+    return `${ipv4[1]}.0`;
+  }
+
+  if (/^[0-9a-f:]+$/i.test(value) && value.includes(":")) {
+    const [head = ""] = value.split("::");
+    const groups = head.split(":").filter(Boolean).slice(0, 3);
+
+    return `${groups.join(":")}::`;
+  }
+
+  return null;
+}
+
+/** PetskySign: only the ids from an audit row's metadata (signerId...). */
+function metadataIds(metadata: unknown): Record<string, unknown> | null {
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) {
+    return null;
+  }
+
+  const ids = Object.entries(metadata).filter(([key]) => /Ids?$/.test(key));
+
+  return ids.length > 0 ? Object.fromEntries(ids) : null;
+}
+
 export function logSecurityEvent(
   level: SecurityLogLevel,
   input: SecurityLogInput,
@@ -89,7 +132,7 @@ export function logSecurityEvent(
   consoleMethod(
     toLogLine({
       category: input.category,
-      ipAddress: input.ipAddress ?? null,
+      ipAddress: maskIpAddress(input.ipAddress),
       level,
       message: input.message,
       metadata: input.metadata ?? null,
@@ -134,22 +177,19 @@ export function logAuditRecord(record: AuditLogRecord): void {
   try {
     console.info(
       toLogLine({
-        actorEmail: record.actorEmail,
         actorType: record.actorType ?? null,
         actorUserId: record.actorUserId ?? null,
         envelopeId: record.envelopeId ?? null,
         event: record.event,
         id: record.id,
-        ipAddress: record.ipAddress,
         level: "info",
-        metadata: record.metadata ?? null,
+        metadata: metadataIds(record.metadata),
         occurredAt: new Date(record.createdAt * 1000).toISOString(),
         rowHash: record.rowHash,
         sequence: record.sequence,
         targetUserId: record.targetUserId ?? null,
         trail: record.trail,
         type: "audit",
-        userAgent: record.userAgent,
       }),
     );
   } catch {
