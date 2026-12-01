@@ -25,11 +25,35 @@ export type IpLocation = {
   source: "ip";
 };
 
-export const deviceLocationSchema = z.object({
-  accuracy: z.number().finite().min(0).max(100_000),
-  latitude: z.number().finite().min(-90).max(90),
-  longitude: z.number().finite().min(-180).max(180),
-});
+/**
+ * Decimals kept of the device's coordinates: 3 is about 110 m, enough to
+ * place the signature in a neighbourhood. The browser's fix can be good to
+ * the metre, which says more about the signer than the evidence needs
+ * (LGPD, art. 6, III): it is rounded here, as the signature is read, before
+ * it enters the evidence and its hash.
+ */
+const DEVICE_COORDINATE_DECIMALS = 3;
+/** About the size of that rounding: the stored point is no finer. */
+const DEVICE_ROUNDED_ACCURACY_METERS = 110;
+
+function roundCoordinate(value: number): number {
+  const factor = 10 ** DEVICE_COORDINATE_DECIMALS;
+
+  return Math.round(value * factor) / factor;
+}
+
+export const deviceLocationSchema = z
+  .object({
+    accuracy: z.number().finite().min(0).max(100_000),
+    latitude: z.number().finite().min(-90).max(90),
+    longitude: z.number().finite().min(-180).max(180),
+  })
+  .transform(({ accuracy, latitude, longitude }) => ({
+    // The certificate prints it beside the point: never finer than the point.
+    accuracy: Math.max(accuracy, DEVICE_ROUNDED_ACCURACY_METERS),
+    latitude: roundCoordinate(latitude),
+    longitude: roundCoordinate(longitude),
+  }));
 
 export type DeviceLocation = z.infer<typeof deviceLocationSchema> & {
   source: "device";
@@ -163,8 +187,12 @@ function readText(value: unknown): string | null {
     : null;
 }
 
-function coordinates(latitude: number, longitude: number): string {
-  return `${latitude.toFixed(5)}, ${longitude.toFixed(5)}`;
+function coordinates(
+  latitude: number,
+  longitude: number,
+  decimals = 5,
+): string {
+  return `${latitude.toFixed(decimals)}, ${longitude.toFixed(decimals)}`;
 }
 
 /**
@@ -196,7 +224,12 @@ export function describeLocation(
         translate(
           "Location shared by the device: {coordinates} (accuracy {meters} m)",
           {
-            coordinates: coordinates(latitude, longitude),
+            // Locations recorded before the rounding print no finer either.
+            coordinates: coordinates(
+              latitude,
+              longitude,
+              DEVICE_COORDINATE_DECIMALS,
+            ),
             meters: String(Math.round(accuracy ?? 0)),
           },
         ),

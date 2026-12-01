@@ -83,9 +83,9 @@ export default async function SignerPrivacyPage() {
           </li>
           <li>
             A prova da assinatura: quando você abriu, concordou e assinou, o
-            endereço IP, o navegador, a localização aproximada (e a exata, se
-            você permitir) e as confirmações que você passou, como o código por
-            WhatsApp.
+            endereço IP, o navegador, a localização aproximada (e a do aparelho,
+            arredondada para cerca de 110 m, se você permitir) e as confirmações
+            que você passou, como o código por WhatsApp.
           </li>
           <li>As mensagens enviadas a você sobre o documento.</li>
         </ul>

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { signingSubmissionSchema } from "../schemas/field.ts";
 import {
   describeLocation,
+  deviceLocationSchema,
   getIpLocation,
   locationMetadata,
 } from "./location.ts";
@@ -101,7 +103,7 @@ test("the certificate says where each location came from", () => {
   );
 
   assert.deepEqual(lines, [
-    "Location shared by the device: -9.64980, -35.70890 (accuracy 15 m)",
+    "Location shared by the device: -9.650, -35.709 (accuracy 15 m)",
     "Approximate location by IP: Maceió, Alagoas, BR",
   ]);
   assert.deepEqual(
@@ -141,4 +143,29 @@ test("the certificate reads back a city recorded as raw UTF-8 bytes", () => {
   );
 
   assert.deepEqual(lines, ["Approximate location by IP: Maceió, Alagoas, BR"]);
+});
+
+test("the device's location is kept to 3 decimals (~110 m), never finer", () => {
+  // A GPS fix to the metre: what the browser sends.
+  const precise = { accuracy: 4.2, latitude: -9.649812, longitude: -35.708934 };
+
+  assert.deepEqual(deviceLocationSchema.parse(precise), {
+    accuracy: 110,
+    latitude: -9.65,
+    longitude: -35.709,
+  });
+  // A fix already worse than the rounding keeps its own accuracy.
+  assert.equal(
+    deviceLocationSchema.parse({ ...precise, accuracy: 1500 }).accuracy,
+    1500,
+  );
+  // Rounded where the signature is read, before the evidence and its hash.
+  assert.deepEqual(
+    signingSubmissionSchema.parse({
+      clientTimezoneOffsetMinutes: 180,
+      deviceLocation: precise,
+      fields: [],
+    }).deviceLocation,
+    { accuracy: 110, latitude: -9.65, longitude: -35.709 },
+  );
 });
