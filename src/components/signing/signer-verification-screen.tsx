@@ -1,9 +1,20 @@
 "use client";
 
-import { FileTextIcon, LockIcon, ShieldCheckIcon } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  ClipboardPasteIcon,
+  FileTextIcon,
+  LockIcon,
+  ShieldCheckIcon,
+} from "lucide-react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type FormEvent,
+} from "react";
 
-import { Brand } from "@/components/layout/brand";
+import { useBranding } from "@/components/layout/branding-provider";
 import { PublicLegalFooter } from "@/components/layout/public-legal-links";
 import { FieldShell, ShellButton } from "@/components/shared/form-shell";
 import { tr } from "@/lib/petsky/locale";
@@ -40,6 +51,9 @@ const METHOD_COPY: Record<Method, { helper: string; label: string }> = {
 /** Matches EMAIL_CODE_RESEND_SECONDS on the server, which refuses sooner. */
 const RESEND_SECONDS = 60;
 
+/** The clipboard never changes whether it can be read; nothing to watch. */
+const noopSubscribe = () => () => {};
+
 /** "0:45" for the resend countdown. */
 function formatCountdown(seconds: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
@@ -63,6 +77,7 @@ export function SignerVerificationScreen({
   token: string;
 }) {
   const method = state.pending[0]!;
+  const { logoUrl, productName } = useBranding();
   const [code, setCode] = useState("");
   const [email, setEmail] = useState("");
   const [fullName, setFullName] = useState("");
@@ -90,6 +105,12 @@ export function SignerVerificationScreen({
   );
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   const autoSent = useRef(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  const canPaste = useSyncExternalStore(
+    noopSubscribe,
+    () => !!navigator.clipboard?.readText,
+    () => false,
+  );
   const base = `/api/signing/${encodeURIComponent(token)}`;
   const resendIn =
     sentAt === null ? 0 : Math.max(0, sentAt + RESEND_SECONDS - now);
@@ -102,6 +123,30 @@ export function SignerVerificationScreen({
     );
     return () => window.clearInterval(timer);
   }, [resendIn]);
+
+  /** Pastes the code copied from WhatsApp or email, and goes on when whole. */
+  async function pasteCode() {
+    try {
+      const digits = (await navigator.clipboard.readText())
+        .replace(/\D/g, "")
+        .slice(0, 6);
+
+      if (digits.length === 0) {
+        setError(tr("No code was found in what you copied."));
+        return;
+      }
+
+      setError(null);
+      setCode(digits);
+
+      if (digits.length === 6) {
+        // Let the field show the code before checking it.
+        window.setTimeout(() => formRef.current?.requestSubmit(), 0);
+      }
+    } catch {
+      setError(tr("Paste the code into the field instead."));
+    }
+  }
 
   // PetskySign: the WhatsApp step comes after the CPF, so whoever reaches it
   // is the signer, not a link preview. Send the code at once instead of
@@ -210,16 +255,35 @@ export function SignerVerificationScreen({
   return (
     <div className="flex min-h-dvh flex-col bg-(--shell-surface) sm:bg-(--shell-wash)">
       <header className="sticky top-0 z-10 border-b border-(--border) bg-(--shell-surface)/90 backdrop-blur supports-[backdrop-filter]:bg-(--shell-surface)/75">
-        <div className="mx-auto flex w-full max-w-[520px] items-center justify-between gap-3 px-4 py-3">
-          <Brand className="max-h-8" href={null} />
-          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-(--accent-soft) px-2.5 py-1 text-xs font-semibold text-(--accent)">
-            <LockIcon
-              aria-hidden="true"
-              className="size-3.5"
-              strokeWidth={2.4}
+        <div className="mx-auto flex w-full max-w-[520px] items-center gap-3 px-4 py-3">
+          {logoUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element -- the house's logo, served by this site
+            <img
+              alt=""
+              className="size-10 shrink-0 rounded-xl border border-(--border) bg-white object-contain p-1"
+              src={logoUrl}
             />
-            {tr("Secure signing")}
-          </span>
+          ) : (
+            <span
+              aria-hidden="true"
+              className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-(--accent) text-base font-bold text-white"
+            >
+              {productName.trim().charAt(0).toUpperCase()}
+            </span>
+          )}
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-semibold leading-5 text-(--fg)">
+              {productName}
+            </p>
+            <p className="flex items-center gap-1 text-xs font-medium text-(--accent)">
+              <LockIcon
+                aria-hidden="true"
+                className="size-3"
+                strokeWidth={2.4}
+              />
+              {tr("Secure signing")}
+            </p>
+          </div>
         </div>
       </header>
       <main className="mx-auto flex w-full max-w-[520px] flex-1 flex-col px-4 pb-8 pt-5 sm:justify-center sm:py-10">
@@ -274,7 +338,11 @@ export function SignerVerificationScreen({
               </p>
             </div>
           </div>
-          <form className="flex flex-col gap-4" onSubmit={handleSubmit}>
+          <form
+            className="flex flex-col gap-4"
+            onSubmit={handleSubmit}
+            ref={formRef}
+          >
             {method === "account" ? (
               <FieldShell
                 autoComplete="username"
@@ -341,6 +409,16 @@ export function SignerVerificationScreen({
               type={method === "account" ? "password" : "text"}
               value={code}
             />
+            {isCode && canPaste ? (
+              <button
+                className="-mt-1 inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-dashed border-(--border-strong) text-sm font-semibold text-(--accent) transition-colors hover:bg-(--accent-softer) active:bg-(--accent-soft-hover)"
+                onClick={() => void pasteCode()}
+                type="button"
+              >
+                <ClipboardPasteIcon aria-hidden="true" className="size-4" />
+                {tr("Paste code")}
+              </button>
+            ) : null}
             {notice ? (
               <p className="notice notice-accent text-sm" role="status">
                 {notice}
