@@ -81,10 +81,11 @@ export function codeSendCountSql(now: string): { set: string; where: string } {
 export const CODE_SEND_REFUND_SQL = "codes_sent = GREATEST(codes_sent - 1, 0)";
 
 /**
- * PetskySign: what the sender sending the link again on purpose (a manual
- * reminder, or a new link through the API) gives the signer back: the codes
- * of the day and the CPF tries (petsky/cpf.ts). For the SET of an UPDATE on
- * signers.
+ * PetskySign: what the sender sending a new link on purpose (a manual
+ * reminder, or the API's /link or /remind, when the signer's link had ended
+ * or no copy of it was kept) gives the signer back: the codes of the day and
+ * the CPF tries (petsky/cpf.ts). The same link sent again gives nothing
+ * back (petsky/stable-signing-link.ts). For the SET of an UPDATE on signers.
  */
 export const SENDER_RESEND_RESET_SQL = `
   codes_sent = 0,

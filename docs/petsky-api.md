@@ -84,7 +84,7 @@ Cria o documento e envia. Aceita dois formatos:
 - Os logos são guardados pelo hash do conteúdo, então o mesmo logo enviado em muitos contratos ocupa espaço uma vez só.
 
 - `signer.cpf` é opcional. Com ele, antes de o documento abrir, o tutor digita o **nome completo e o CPF**, e o CPF precisa ser o mesmo enviado aqui. CPF com dígito verificador errado é recusado no envio.
-  - Depois de 5 CPFs errados seguidos, a conferência espera 30 minutos. Com 15 errados em 24 horas, ela só volta quando a casa manda o link de novo (`POST /api/v1/documents/:id/link` ou `/remind`, ou o lembrete pelo painel) ou corrige o signatário. O CPF da cópia assinada segue as mesmas regras, com conta própria; ali, passando das 15, a casa manda a cópia.
+  - Depois de 5 CPFs errados seguidos, a conferência espera 30 minutos. Com 15 errados em 24 horas, ela só volta quando a casa manda um link **novo** (`POST /api/v1/documents/:id/link` ou `/remind`, ou o lembrete pelo painel, quando o link anterior venceu ou não tinha cópia guardada) ou corrige o signatário no painel. Mandar o mesmo link de novo não destrava (veja [Link estável](#link-estável)). O CPF da cópia assinada segue as mesmas regras, com conta própria; ali, passando das 15, a casa manda a cópia.
   - O PetskySign guarda só um hash do CPF, com chave (o `BETTER_AUTH_SECRET`), e a versão mascarada (`529.***.***-25`).
   - O nome digitado e o CPF mascarado entram no histórico e no certificado.
   - Trocar o `BETTER_AUTH_SECRET` faz o CPF dos documentos ainda não assinados deixar de conferir: reenvie esses documentos.
@@ -92,7 +92,7 @@ Cria o documento e envia. Aceita dois formatos:
   - Precisa de `signer.phone`, um celular brasileiro: `+55 82 99605-7758`, `82996057758` e formatos parecidos. Fixo é recusado.
   - Precisa da Evolution API configurada no PetskySign (`EVOLUTION_API_URL`, `EVOLUTION_API_KEY`, `EVOLUTION_INSTANCE`). Sem isso, o envio do documento é recusado, para não deixar um contrato que ninguém consegue abrir.
   - O código vale 10 minutos, é de uso único, aceita 5 tentativas e pode ser reenviado a cada 60 segundos, igual ao código por e-mail.
-  - Cada tutor recebe no máximo 10 códigos em 24 horas, somando WhatsApp, e-mail e o código da cópia assinada. Mandar o link de novo (`POST /api/v1/documents/:id/link` ou `/remind`, ou o lembrete pelo painel) ou corrigir o signatário zera a conta.
+  - Cada tutor recebe no máximo 10 códigos em 24 horas, somando WhatsApp, e-mail e o código da cópia assinada. Mandar um link novo (`POST /api/v1/documents/:id/link` ou `/remind`, ou o lembrete pelo painel, quando o anterior venceu ou não tinha cópia guardada) ou corrigir o signatário no painel zera a conta. Mandar o mesmo link de novo não zera.
   - Ordem com tudo ligado: código por e-mail, código pelo WhatsApp e depois nome e CPF.
 - `signer.requireEmailCode: true` manda por e-mail um código de uso único que o tutor digita antes de o documento abrir. Precisa de `signer.email`, inclusive no canal `link`. Com CPF e código ligados juntos, o código vem primeiro, como na D4Sign.
 
@@ -113,7 +113,7 @@ Resposta `201`:
 }
 ```
 
-`signLink` só vem no canal `link`; no canal `email` ele é `null`. Se algo falha depois de criar o rascunho, o rascunho é apagado e nada fica pela metade.
+`signLink` vem nos dois canais. No canal `email` é o mesmo link do convite: guarde-o para copiar depois (pelo WhatsApp, por exemplo), porque ele não muda até vencer (veja [Link estável](#link-estável)). Integrações que ignoravam o campo nesse canal continuam funcionando. Se algo falha depois de criar o rascunho, o rascunho é apagado e nada fica pela metade.
 
 ### `GET /api/v1/documents/:id`
 
@@ -155,14 +155,14 @@ Devolvem o PDF assinado e selado, ou o certificado de auditoria. Os dois só exi
 
 ### `POST /api/v1/documents/:id/link`
 
-Gera um link novo para quem ainda vai assinar e o devolve em `{ signLink, signerId, expiresAt }`. O link anterior para de funcionar na hora (`410`). Não manda nada a ninguém e fica registrado no histórico como lembrete manual.
+Devolve o link de quem ainda vai assinar em `{ signLink, signerId, expiresAt }`. É o link que a pessoa já tem: chamar de novo devolve a mesma URL, e o link mandado antes (por e-mail ou à mão) continua abrindo. Um link novo só sai quando o atual venceu ou quando o documento é de antes do link estável (veja [Link estável](#link-estável)). Não manda nada a ninguém. Devolver o mesmo link não muda nada e não entra no histórico; um link novo fica registrado como lembrete manual (sem o link) e zera os códigos e as tentativas de CPF do dia.
 
 ### `POST /api/v1/documents/:id/remind`
 
-- No canal `email`, manda um e-mail de lembrete.
-- No canal `link`, faz o mesmo que `/link` e devolve o `signLink` novo.
+- No canal `email`, manda um e-mail de lembrete com o mesmo link do convite.
+- No canal `link`, faz o mesmo que `/link` e devolve o `signLink`.
 
-Resposta: `{ channel, signLink }`.
+Resposta: `{ channel, signLink }`. Nos dois canais `signLink` é o link que a pessoa tem (no canal `email`, o que foi no lembrete).
 
 ### `POST /api/v1/documents/:id/cancel`
 
@@ -171,6 +171,19 @@ Anula o documento, e o link deixa de aceitar assinatura. O corpo é opcional: `{
 ### `GET /api/v1/me`
 
 Mostra a conta e a chave em uso. Serve para testar a configuração.
+
+## Link estável
+
+O link de assinatura não muda até vencer. Copiar o link (`/link`) e lembrar (`/remind`, o lembrete pelo painel ou o automático) usam sempre o link que a pessoa já tem, então o e-mail que o tutor abre depois de receber o link pelo WhatsApp continua funcionando.
+
+- **Quando sai um link novo:** só quando o atual venceu (`signing_token_expires_at`) ou quando não há cópia legível dele. Aí o anterior para de funcionar (`410`). Mudar o prazo do documento não troca o link: ele só passa a valer até o novo prazo.
+- **Correção do signatário:** trocar a pessoa gera link novo, por segurança. O link da pessoa anterior para de funcionar.
+- **Cancelar ou anular:** o link morre, como antes.
+- **Tentativas e histórico:** devolver o mesmo link não zera o teto de códigos nem as tentativas e pausas de CPF, e o `/link` com o mesmo link não entra no histórico. Senão, quem tem a chave de API daria tentativas de CPF novas ao tutor a cada chamada. O reenvio de propósito pela casa (`/link`, `/remind` e o lembrete manual do painel) só zera quando sai link novo. O lembrete que de fato manda e-mail continua no histórico, mesmo com o link igual.
+- **Documentos enviados antes desta versão:** o banco só tinha o hash do link, sem cópia. Na primeira vez que o link de um deles é pedido (`/link`, `/remind` ou lembrete), sai um link novo uma única vez, que passa a ser guardado. Daí em diante ele fica estável. O link anterior a essa primeira chamada para de funcionar.
+- **Como é guardado:** além do hash que encontra o signatário (`signing_token_hash`), o PetskySign guarda o token cifrado (AES-256-GCM, `signing_token_encrypted`). A chave vem do ambiente, nunca do banco: é derivada do `BETTER_AUTH_SECRET` por HKDF-SHA256 com um rótulo próprio, diferente da chave do CPF. O token nunca vai para log nem para o histórico.
+- **Trade-off:** antes, nem o banco inteiro dava os links ativos. Agora, quem tiver o banco **e** o `BETTER_AUTH_SECRET` consegue abrir os links ativos (mas com o segredo já conseguiria forjar sessões). Só com o banco vazado, sem a chave do ambiente, os tokens continuam protegidos.
+- **Trocar o `BETTER_AUTH_SECRET`** deixa as cópias ilegíveis: cada signatário com documento aberto recebe um link novo na próxima vez que o link for pedido, como nos documentos antigos.
 
 ## Erros
 

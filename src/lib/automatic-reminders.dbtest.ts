@@ -194,7 +194,9 @@ test("the daily job reminds the waiting signer once per interval", async () => {
   assert.match(reminder.textBody, /Este pedido vence em /);
   assert.ok(link);
 
-  // The reminder carries a new link, which lasts until the same deadline.
+  // The row was made without a kept copy of its link, as rows sent before
+  // links were kept (petsky/stable-signing-link.ts): the reminder carries a
+  // new link, once, which lasts until the same deadline.
   const signer = await readSigner(due.signerId);
 
   assert.notEqual(signer.signing_token_hash, due.tokenHash);
@@ -214,6 +216,13 @@ test("the daily job reminds the waiting signer once per interval", async () => {
   await run(firstRunAt + 3 * DAY, service);
   assert.equal(toSigner().length, 2);
   assert.equal((await verifyAuditChain(due.envelopeId, database)).ok, true);
+
+  // From then on the link is kept: the next reminder carries the same one.
+  assert.ok(toSigner()[1]!.textBody.includes(link[0]));
+  assert.equal(
+    (await readSigner(due.signerId)).signing_token_hash,
+    hashOpaqueToken(link[1]!),
+  );
 });
 
 test("no reminder when they are off, the deadline passed, or nobody is waiting", async () => {

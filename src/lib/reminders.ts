@@ -1,9 +1,5 @@
 import { type Branding } from "./branding.ts";
-import {
-  formatDeadline,
-  isEnvelopeExpired,
-  signingLinkLifetimeSeconds,
-} from "./envelope-deadline.ts";
+import { formatDeadline, isEnvelopeExpired } from "./envelope-deadline.ts";
 import {
   type DbExecutor,
   type DbPool,
@@ -37,9 +33,9 @@ import {
   isAutomaticReminderDue,
 } from "./services/reminders.ts";
 import {
-  issueSigningLink,
-  type IssuedSigningLink,
-} from "./services/signing-links.ts";
+  activeOrNewSigningLink,
+  type ActiveSigningLink,
+} from "./petsky/stable-signing-link.ts";
 import { escapeHtml } from "./utils/html.ts";
 
 type ReminderEnvelopeRow = {
@@ -62,8 +58,6 @@ type ReminderSignerRow = {
   lastNudgedAt: number | null;
   name: string;
   signOrder: number;
-  signingTokenExpiresAt: number | null;
-  signingTokenHash: string | null;
   status: SignerRecord["status"];
   updatedAt: number;
 };
@@ -88,17 +82,13 @@ type PersistedReminder = {
   envelopeExpiresAt: number | null;
   envelopeId: string;
   envelopeTitle: string;
-  issuedLink: IssuedSigningLink;
+  /** The signer's link: the one they hold, or a new one if it ended. */
+  link: ActiveSigningLink;
   nextAvailableAt: number;
   previousEnvelopeUpdatedAt: number;
   previousSigner: Pick<
     ReminderSignerRow,
-    | "id"
-    | "lastNotifiedAt"
-    | "lastNudgedAt"
-    | "signingTokenExpiresAt"
-    | "signingTokenHash"
-    | "updatedAt"
+    "id" | "lastNotifiedAt" | "lastNudgedAt" | "updatedAt"
   >;
   signerEmail: string;
   signerId: string;
@@ -111,6 +101,14 @@ type SendReminderOptions = {
   database?: DbPool;
   emailService?: EmailService;
   nowUnixTimestamp?: number;
+};
+
+type SendManualNudgeOptions = SendReminderOptions & {
+  /**
+   * PetskySign: also return the link the reminder carried (signingUrl), for
+   * the integration API to keep. The app's own reminder does not show it.
+   */
+  returnSigningUrl?: boolean;
 };
 
 export class ReminderMutationError extends Error {
@@ -191,8 +189,6 @@ async function getCurrentSignerForEnvelope(
         email,
         sign_order AS "signOrder",
         status,
-        signing_token_hash AS "signingTokenHash",
-        signing_token_expires_at AS "signingTokenExpiresAt",
         last_notified_at AS "lastNotifiedAt",
         last_nudged_at AS "lastNudgedAt",
         updated_at AS "updatedAt"
@@ -322,14 +318,6 @@ async function persistReminder(
     );
   }
 
-  // The reminder's link ends at the envelope's deadline, like every other.
-  const issuedLink = await issueSigningLink({
-    expiresInSeconds: signingLinkLifetimeSeconds(
-      envelope.expiresAt,
-      dispatchedAt,
-    ),
-    issuedAt: dispatchedAt,
-  });
   return withTransaction(async (tx) => {
     const persistedEnvelope = await getReminderEnvelope(
       envelopeId,
@@ -349,11 +337,11 @@ async function persistReminder(
       );
     }
 
-    // The deadline may have been moved since the link was issued. From
-    // here on it cannot be: the envelope's row is locked.
-    if (persistedEnvelope.expiresAt !== envelope.expiresAt) {
+    // The deadline may have been moved since it was read above. From here
+    // on it cannot be: the envelope's row is locked.
+    if (isEnvelopeExpired(persistedEnvelope, dispatchedAt)) {
       throw new ReminderMutationError(
-        "This envelope's deadline just changed. Try again.",
+        `This request expired on ${formatDeadline(persistedEnvelope.expiresAt!)}. Set a new deadline before sending a reminder.`,
         409,
       );
     }
@@ -404,22 +392,35 @@ async function persistReminder(
       [dispatchedAt, envelopeId],
     );
 
+    // PetskySign: the link the signer already holds, so the invitation (or
+    // a link copied by hand) keeps working. A new one only when it ended or
+    // no copy of it was kept (petsky/stable-signing-link.ts).
+    const link = await activeOrNewSigningLink(tx, {
+      envelopeExpiresAt: persistedEnvelope.expiresAt,
+      envelopeId,
+      now: dispatchedAt,
+      signerId: persistedSigner.id,
+    });
+
+    if (!link) {
+      throw new ReminderMutationError(
+        "This envelope is no longer waiting on a signer.",
+        409,
+      );
+    }
+
     const signerUpdate = await tx.query(
       `
         UPDATE signers
         SET
-          signing_token_hash = $1,
-          signing_token_expires_at = $2,
-          last_notified_at = $3,
-          last_nudged_at = $4,
-          updated_at = $5
-        WHERE id = $6
-          AND envelope_id = $7
+          last_notified_at = $1,
+          last_nudged_at = $2,
+          updated_at = $3
+        WHERE id = $4
+          AND envelope_id = $5
           AND status = 'notified'
       `,
       [
-        issuedLink.tokenHash,
-        issuedLink.exp,
         dispatchedAt,
         dispatchedAt,
         dispatchedAt,
@@ -435,9 +436,11 @@ async function persistReminder(
       );
     }
 
-    // PetskySign: the sender sending the link again on purpose lets the
-    // signer start over (signer-checks.ts). An automatic reminder does not.
-    if (request.kind === "manual") {
+    // PetskySign: the sender sending a new link on purpose lets the signer
+    // start over (signer-checks.ts). The same link sent again does not, nor
+    // does an automatic reminder: a reminder by hand would otherwise give
+    // the signer fresh CPF tries each time.
+    if (request.kind === "manual" && link.issued) {
       await tx.query(
         `UPDATE signers SET ${SENDER_RESEND_RESET_SQL} WHERE id = $1`,
         [persistedSigner.id],
@@ -480,15 +483,13 @@ async function persistReminder(
       envelopeExpiresAt: persistedEnvelope.expiresAt,
       envelopeId,
       envelopeTitle: persistedEnvelope.title,
-      issuedLink,
+      link,
       nextAvailableAt: getManualNudgeAvailableAt(dispatchedAt),
       previousEnvelopeUpdatedAt: persistedEnvelope.updatedAt,
       previousSigner: {
         id: persistedSigner.id,
         lastNotifiedAt: persistedSigner.lastNotifiedAt,
         lastNudgedAt: persistedSigner.lastNudgedAt,
-        signingTokenExpiresAt: persistedSigner.signingTokenExpiresAt,
-        signingTokenHash: persistedSigner.signingTokenHash,
         updatedAt: persistedSigner.updatedAt,
       },
       senderName:
@@ -528,7 +529,7 @@ async function deliverReminder(
           senderName: persisted.senderName,
           signerEmail: persisted.signerEmail,
           signerName: persisted.signerName,
-          signingUrl: persisted.issuedLink.url,
+          signingUrl: persisted.link.url,
         }),
       )
     ).messageId;
@@ -554,6 +555,9 @@ async function deliverReminder(
           UPDATE signers
           SET
             signing_token_hash = $1,
+            -- PetskySign: and its kept copy, when this reminder made a new
+            -- link (a kept link is put back as it was, the same one).
+            signing_token_encrypted = $10,
             -- The old link gets its old end back, unless the sender moved
             -- the deadline while the email was failing: then the link
             -- already ends at the new deadline, and keeps it.
@@ -574,15 +578,16 @@ async function deliverReminder(
             AND signing_token_hash = $9
         `,
         [
-          persisted.previousSigner.signingTokenHash,
-          persisted.previousSigner.signingTokenExpiresAt,
+          persisted.link.previous.hash,
+          persisted.link.previous.expiresAt,
           persisted.previousSigner.lastNotifiedAt,
           persisted.previousSigner.lastNudgedAt,
           persisted.previousSigner.updatedAt,
           persisted.previousSigner.id,
           persisted.envelopeId,
-          persisted.issuedLink.exp,
-          persisted.issuedLink.tokenHash,
+          persisted.link.tokenExpiresAt,
+          persisted.link.tokenHash,
+          persisted.link.previous.encrypted,
         ],
       );
 
@@ -631,10 +636,12 @@ export async function sendManualEnvelopeNudge(
     database = getDb(),
     emailService,
     nowUnixTimestamp = Math.floor(Date.now() / 1000),
-  }: SendReminderOptions = {},
+    returnSigningUrl = false,
+  }: SendManualNudgeOptions = {},
 ) {
-  // Before the reminder is saved: saving retires the signer's current link,
-  // so with no email to carry the new one the signer would be left with none.
+  // Before the reminder is saved: when the signer's link has ended, saving
+  // makes a new one, and with no email to carry it the signer would be left
+  // with none.
   let service: EmailService;
 
   try {
@@ -656,7 +663,7 @@ export async function sendManualEnvelopeNudge(
 
   await deliverReminder(persisted, "manual", database, service);
 
-  return manualNudgeResponseSchema.parse({
+  const response = manualNudgeResponseSchema.parse({
     envelopeId: persisted.envelopeId,
     nextAvailableAt: persisted.nextAvailableAt,
     nextAvailableAtLabel: formatReminderAvailableAt(persisted.nextAvailableAt),
@@ -664,11 +671,16 @@ export async function sendManualEnvelopeNudge(
     signerId: persisted.signerId,
     signerName: persisted.signerName,
   });
+
+  return returnSigningUrl
+    ? { ...response, signingUrl: persisted.link.url }
+    : response;
 }
 
 /**
  * The daily job's reminder to the signer whose turn it is. Like the
- * sender's own reminder, it carries a new link and retires the old one.
+ * sender's own reminder, it carries the link the signer already holds, or a
+ * new one when that one ended (petsky/stable-signing-link.ts).
  *
  * Returns false, having sent nothing, when the envelope no longer needs
  * one: it was signed, voided or expired, reminders were turned off, or a

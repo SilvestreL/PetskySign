@@ -1,13 +1,6 @@
-import {
-  createCipheriv,
-  createDecipheriv,
-  createHash,
-  createHmac,
-  randomBytes,
-  timingSafeEqual,
-} from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 
-import { isProduction, resolveAuthSecret } from "../utils/env.ts";
+import { authSecretKey, openSealedText, sealText } from "./sealed-text.ts";
 
 /**
  * PetskySign: the CPF a signer types to confirm who they are (see the
@@ -147,20 +140,8 @@ export function normalizeCpf(input: unknown): string | null {
  * as before. CPFs hashed with the auth secret still match after the pepper is
  * set (`legacyHashKey`), so documents already sent keep working.
  */
-function authSecretKey(): string {
-  const secret = resolveAuthSecret();
-
-  if (secret) {
-    return secret;
-  }
-
-  if (isProduction(process.env)) {
-    throw new Error(
-      "The identity check needs an auth secret: set BETTER_AUTH_SECRET.",
-    );
-  }
-
-  return "petskysign-development-only";
+function cpfSecret(): string {
+  return pepper() ?? authSecretKey("The identity check");
 }
 
 function pepper(): string | null {
@@ -174,7 +155,7 @@ function hmacCpf(key: string, cpf: string): string {
 }
 
 export function hashCpf(cpf: string): string {
-  return hmacCpf(pepper() ?? authSecretKey(), cpf);
+  return hmacCpf(cpfSecret(), cpf);
 }
 
 function sameHex(a: string, b: string): boolean {
@@ -191,7 +172,8 @@ export function cpfMatches(cpf: string, storedHash: string): boolean {
 
   // Sent before CPF_HASH_PEPPER was set: hashed with the auth secret.
   return (
-    pepper() !== null && sameHex(hmacCpf(authSecretKey(), cpf), storedHash)
+    pepper() !== null &&
+    sameHex(hmacCpf(authSecretKey("The identity check"), cpf), storedHash)
   );
 }
 
@@ -203,44 +185,17 @@ export function cpfMatches(cpf: string, storedHash: string): boolean {
  */
 function encryptionKey(): Buffer {
   return createHash("sha256")
-    .update(
-      `petskysign/signer-cpf-encryption/v1:${pepper() ?? authSecretKey()}`,
-    )
+    .update(`petskysign/signer-cpf-encryption/v1:${cpfSecret()}`)
     .digest();
 }
 
 export function encryptCpf(cpf: string): string {
-  const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", encryptionKey(), iv);
-  const data = Buffer.concat([cipher.update(cpf, "utf8"), cipher.final()]);
-
-  return `v1.${iv.toString("base64url")}.${cipher.getAuthTag().toString("base64url")}.${data.toString("base64url")}`;
+  return sealText(encryptionKey(), cpf);
 }
 
 /** null when it cannot be read (another key, or tampered with). */
 export function decryptCpf(value: string | null | undefined): string | null {
-  const [version, iv, tag, data] = (value ?? "").split(".");
-
-  if (version !== "v1" || !iv || !tag || !data) {
-    return null;
-  }
-
-  try {
-    const decipher = createDecipheriv(
-      "aes-256-gcm",
-      encryptionKey(),
-      Buffer.from(iv, "base64url"),
-    );
-
-    decipher.setAuthTag(Buffer.from(tag, "base64url"));
-
-    return Buffer.concat([
-      decipher.update(Buffer.from(data, "base64url")),
-      decipher.final(),
-    ]).toString("utf8");
-  } catch {
-    return null;
-  }
+  return openSealedText(encryptionKey(), value);
 }
 
 /** "078.394.104-89" */

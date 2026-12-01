@@ -26,7 +26,6 @@ import {
 } from "../schemas/common.ts";
 import { recordAuditEvent } from "../services/audit.ts";
 import { DocumentImportError } from "../services/document-import.ts";
-import { issueSigningLink } from "../services/signing-links.ts";
 import { SENDER_RESEND_RESET_SQL } from "../signer-checks.ts";
 import type { ApiKeyPrincipal } from "./api-keys.ts";
 import {
@@ -36,6 +35,7 @@ import {
 } from "./document-branding.ts";
 import { displayEmail, placeholderEmailFor } from "./placeholder-email.ts";
 import { encryptCpf, hashCpf, maskCpf, normalizeCpf } from "./cpf.ts";
+import { activeOrNewSigningLink } from "./stable-signing-link.ts";
 import { getEvolutionConfig, normalizeBrazilMobile } from "./whatsapp.ts";
 
 /**
@@ -218,6 +218,7 @@ export const DEFAULT_SIGNATURE_FIELD = {
 export type CreatedApiDocument = {
   documentId: string;
   expiresAt: number | null;
+  /** On both channels. Null only if the send returned none. */
   signLink: string | null;
   signerId: string;
   status: "sent";
@@ -430,6 +431,9 @@ export async function createApiDocument(
           input.signer.channel === "email"
             ? (input.reminderIntervalDays ?? null)
             : null,
+        // On the email channel too, so the caller can keep the link and
+        // copy it later: it stays the same (stable-signing-link.ts).
+        returnSigningUrl: true,
         senderEmail: principal.user.email,
         senderName: principal.user.name,
         userAgent: context.userAgent,
@@ -657,7 +661,7 @@ export async function getApiDocument(
 }
 
 // ---------------------------------------------------------------------------
-// New link, reminder, cancel
+// Signing link, reminder, cancel
 // ---------------------------------------------------------------------------
 
 type CurrentSignerRow = {
@@ -668,11 +672,18 @@ type CurrentSignerRow = {
 };
 
 /**
- * Issues a new signing link for the signer whose turn it is, and returns it.
- * The previous link stops working. Nothing is emailed: the caller passes the
- * link on. Recorded in the audit trail as a manual reminder.
+ * The signing link of the signer whose turn it is: the one they already
+ * hold, so a link sent before (by email or by hand) keeps working. A new one
+ * is made only when that one ended or no copy of it was kept
+ * (stable-signing-link.ts). Nothing is emailed: the caller passes the link
+ * on.
+ *
+ * Giving out the same link again changes nothing and is not recorded.
+ * Only a new link counts as the sender sending it again on purpose: it is
+ * recorded as a manual reminder (without the link), and the signer's codes
+ * and CPF tries of the day start over (signer-checks.ts).
  */
-export async function issueNewSigningLink(
+export async function getDocumentSigningLink(
   principal: ApiKeyPrincipal,
   documentId: string,
   context: RequestContext,
@@ -728,56 +739,61 @@ export async function issueNewSigningLink(
       [documentId],
     );
 
-    if (!signer) {
+    const link = signer
+      ? await activeOrNewSigningLink(tx, {
+          envelopeExpiresAt: envelope.expiresAt,
+          envelopeId: documentId,
+          now,
+          signerId: signer.id,
+        })
+      : null;
+
+    if (!signer || !link) {
       throw new ApiDocumentError(
         "This document is no longer waiting for a signature.",
         409,
       );
     }
 
-    const link = await issueSigningLink({
-      expiresInSeconds:
-        envelope.expiresAt !== null ? envelope.expiresAt - now : undefined,
-      issuedAt: now,
-    });
-
-    await tx.query(
-      `
-        UPDATE signers
-        SET
-          signing_token_hash = $1,
-          signing_token_expires_at = $2,
-          last_nudged_at = $3,
-          updated_at = $3,
-          ${SENDER_RESEND_RESET_SQL}
-        WHERE id = $4 AND envelope_id = $5
-      `,
-      [link.tokenHash, link.exp, now, signer.id, documentId],
-    );
-    await tx.query(`UPDATE envelopes SET updated_at = $1 WHERE id = $2`, [
-      now,
-      documentId,
-    ]);
-    await recordAuditEvent(
-      {
-        actorEmail: principal.user.email,
-        actorType: "sender",
-        createdAt: now,
-        envelopeId: documentId,
-        event: "reminded_manual",
-        ipAddress: context.ipAddress,
-        metadata: {
-          deliveryChannel: "link",
-          newLink: true,
-          signerEmail: signer.email,
-          signerId: signer.id,
-          signerName: signer.name,
-          signerOrder: signer.signOrder,
+    // The same link given out again resets nothing: otherwise whoever holds
+    // the API key would get the signer fresh CPF tries with every call.
+    if (link.issued) {
+      await tx.query(
+        `
+          UPDATE signers
+          SET
+            last_nudged_at = $1,
+            updated_at = $1,
+            ${SENDER_RESEND_RESET_SQL}
+          WHERE id = $2 AND envelope_id = $3
+        `,
+        [now, signer.id, documentId],
+      );
+      await tx.query(`UPDATE envelopes SET updated_at = $1 WHERE id = $2`, [
+        now,
+        documentId,
+      ]);
+      await recordAuditEvent(
+        {
+          actorEmail: principal.user.email,
+          actorType: "sender",
+          createdAt: now,
+          envelopeId: documentId,
+          event: "reminded_manual",
+          ipAddress: context.ipAddress,
+          metadata: {
+            deliveryChannel: "link",
+            newLink: true,
+            signerEmail: signer.email,
+            signerId: signer.id,
+            signerName: signer.name,
+            signerOrder: signer.signOrder,
+          },
+          userAgent: context.userAgent,
         },
-        userAgent: context.userAgent,
-      },
-      tx,
-    );
+        tx,
+      );
+    }
 
     return {
       expiresAt: iso(envelope.expiresAt),
@@ -788,9 +804,11 @@ export async function issueNewSigningLink(
 }
 
 /**
- * Reminds the signer. On the email channel, a reminder email goes out (with a
- * new link). On the link channel nothing can be sent from here, so a new link
- * is issued and returned for the caller to pass on.
+ * Reminds the signer. On the email channel, a reminder email goes out with
+ * the link the signer already holds (a new one only when it ended). On the
+ * link channel nothing can be sent from here, so the link is returned for
+ * the caller to pass on, as getDocumentSigningLink does. Either way the
+ * signer's link is returned, so the caller can keep the one that works.
  */
 export async function remindApiDocument(
   principal: ApiKeyPrincipal,
@@ -805,17 +823,17 @@ export async function remindApiDocument(
   );
 
   if (envelope.deliveryChannel === "link") {
-    const issued = await issueNewSigningLink(
+    const current = await getDocumentSigningLink(
       principal,
       documentId,
       context,
       database,
     );
 
-    return { channel: "link", signLink: issued.signLink };
+    return { channel: "link", signLink: current.signLink };
   }
 
-  await sendManualEnvelopeNudge(
+  const reminded = await sendManualEnvelopeNudge(
     principal.user.id,
     documentId,
     {
@@ -824,10 +842,13 @@ export async function remindApiDocument(
       senderName: principal.user.name,
       userAgent: context.userAgent,
     },
-    { database },
+    { database, returnSigningUrl: true },
   );
 
-  return { channel: "email", signLink: null };
+  return {
+    channel: "email",
+    signLink: "signingUrl" in reminded ? reminded.signingUrl : null,
+  };
 }
 
 export async function cancelApiDocument(

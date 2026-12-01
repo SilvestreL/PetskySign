@@ -23,7 +23,7 @@ import {
   ApiDocumentError,
   createApiDocument,
   createApiDocumentSchema,
-  issueNewSigningLink,
+  getDocumentSigningLink,
 } from "./api-documents.ts";
 import { authenticateApiKey, createApiKey } from "./api-keys.ts";
 import { maskPhone, normalizeBrazilMobile } from "./whatsapp.ts";
@@ -291,7 +291,7 @@ function isTooManyCodes(error: unknown) {
   );
 }
 
-test("a link sends at most CODE_SEND_LIMIT codes a day, until the sender sends it again", async () => {
+test("a link sends at most CODE_SEND_LIMIT codes a day, until the sender sends a new one", async () => {
   configureEvolution(true);
   const { documentId, principal, token } = await sendWithKey({
     phone: "82996057758",
@@ -335,7 +335,8 @@ test("a link sends at most CODE_SEND_LIMIT codes a day, until the sender sends i
   await sendSignerWhatsappCode(token, { database, sendWhatsapp: fakeSender });
   assert.equal(sent.length, before + 2 * CODE_SEND_LIMIT + 2);
 
-  // Used up again, the sender sending a new link lets the signer ask again.
+  // Used up again. The same link given out again does not let the signer
+  // ask again (stable-signing-link.ts); a new link, once it ended, does.
   await database.query(
     `update signers set codes_sent = $2 where signing_token_hash = $1`,
     [hashOpaqueToken(token), CODE_SEND_LIMIT],
@@ -346,7 +347,29 @@ test("a link sends at most CODE_SEND_LIMIT codes a day, until the sender sends i
     isTooManyCodes,
   );
 
-  const renewed = await issueNewSigningLink(
+  const same = await getDocumentSigningLink(
+    principal,
+    documentId,
+    context,
+    database,
+  );
+
+  assert.equal(new URL(same.signLink).pathname.split("/").pop(), token);
+  await assert.rejects(
+    sendSignerWhatsappCode(token, { database, sendWhatsapp: fakeSender }),
+    isTooManyCodes,
+  );
+
+  await database.query(
+    `
+      update signers
+      set signing_token_expires_at = extract(epoch from now())::bigint - 60
+      where signing_token_hash = $1
+    `,
+    [hashOpaqueToken(token)],
+  );
+
+  const renewed = await getDocumentSigningLink(
     principal,
     documentId,
     context,

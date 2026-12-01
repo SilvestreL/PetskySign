@@ -128,6 +128,7 @@ import { hashAccessCode } from "./signer-checks.ts";
 import { escapeHtml } from "./utils/html.ts";
 import { isPlaceholderEmail } from "./petsky/placeholder-email.ts";
 import { encryptCpf, hashCpf, maskCpf, normalizeCpf } from "./petsky/cpf.ts";
+import { sealSigningToken } from "./petsky/stable-signing-link.ts";
 import { normalizeBrazilMobile } from "./petsky/whatsapp.ts";
 import { displayTimeZone, intlLocale, tr } from "./petsky/locale.ts";
 
@@ -160,6 +161,12 @@ type SendDraftEnvelopeInput = {
    * returned (as signingUrl) for the sender to pass on. Email by default.
    */
   delivery?: "email" | "link";
+  /**
+   * PetskySign: return the signing link (as signingUrl) on the email channel
+   * too. Only the integration API asks, to keep the link it may copy later;
+   * the app's own send does not show it.
+   */
+  returnSigningUrl?: boolean;
   ipAddress?: string | null;
   senderEmail: string;
   senderName: string;
@@ -2625,6 +2632,7 @@ export async function sendDraftEnvelope(
           SET
             status = 'pending',
             signing_token_hash = NULL,
+            signing_token_encrypted = NULL,
             signing_token_expires_at = NULL,
             turn_started_at = NULL,
             last_notified_at = NULL,
@@ -2685,7 +2693,10 @@ export async function sendDraftEnvelope(
             signing_token_expires_at = $2,
             turn_started_at = $3,
             last_notified_at = $4,
-            updated_at = $5
+            updated_at = $5,
+            -- PetskySign: kept so the same link can be given out again
+            -- (petsky/stable-signing-link.ts).
+            signing_token_encrypted = $8
           WHERE id = $6
             AND envelope_id = $7
         `,
@@ -2697,6 +2708,7 @@ export async function sendDraftEnvelope(
           sentAt,
           firstSigner.id,
           envelopeId,
+          sealSigningToken(issuedLink.token),
         ],
       );
 
@@ -2796,6 +2808,7 @@ export async function sendDraftEnvelope(
           SET
             status = 'pending',
             signing_token_hash = NULL,
+            signing_token_encrypted = NULL,
             signing_token_expires_at = NULL,
             turn_started_at = NULL,
             last_notified_at = NULL,
@@ -2854,6 +2867,7 @@ export async function sendDraftEnvelope(
     notifiedSignerName: firstSigner.name,
     redirectPath: `/envelopes/${envelopeId}`,
     sentAt,
+    ...(input.returnSigningUrl ? { signingUrl: issuedLink.url } : {}),
   });
 }
 
@@ -3210,6 +3224,9 @@ export async function correctSentEnvelopeSigner(
           email = $2,
           signing_token_hash = $3,
           signing_token_expires_at = $4,
+          -- PetskySign: the new person's link is kept like any other; the
+          -- previous person's copy goes with their hash.
+          signing_token_encrypted = $13,
           last_notified_at = $5,
           consented_at = NULL,
           email_code_hash = NULL,
@@ -3247,6 +3264,7 @@ export async function correctSentEnvelopeSigner(
         nextCpf ? maskCpf(nextCpf) : null,
         nextCpf ? encryptCpf(nextCpf) : null,
         nextPhone,
+        issuedLink ? sealSigningToken(issuedLink.token) : null,
       ],
     );
 
@@ -3601,6 +3619,7 @@ export async function voidSentEnvelope(
           UPDATE signers
           SET
             signing_token_hash = NULL,
+            signing_token_encrypted = NULL,
             signing_token_expires_at = NULL,
             updated_at = $1
           WHERE envelope_id = $2
