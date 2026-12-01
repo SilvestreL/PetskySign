@@ -127,6 +127,8 @@ import { PERMITTED_USE_VERSION } from "./permitted-uses.ts";
 import { hashAccessCode } from "./signer-checks.ts";
 import { escapeHtml } from "./utils/html.ts";
 import { isPlaceholderEmail } from "./petsky/placeholder-email.ts";
+import { encryptCpf, hashCpf, maskCpf, normalizeCpf } from "./petsky/cpf.ts";
+import { normalizeBrazilMobile } from "./petsky/whatsapp.ts";
 import { displayTimeZone, intlLocale, tr } from "./petsky/locale.ts";
 
 type CreateDraftEnvelopeOptions = {
@@ -389,10 +391,14 @@ export type PrepareEnvelopeData = {
 
 export type EnvelopeDetailSignerView = {
   email: string;
+  /** PetskySign: confirms a CPF; correcting them needs the new person's. */
+  hasCpf: boolean;
   id: string;
   metaLabel: string;
   name: string;
   order: number;
+  /** PetskySign: gets a WhatsApp code; correcting them needs a new number. */
+  requireWhatsappCode: boolean;
   status: "declined" | "pending" | "signed" | "waiting";
   statusDateLabel?: string;
 };
@@ -1308,15 +1314,19 @@ async function listSignerCheckSettings(
     string,
     {
       hasAccessCode: boolean;
+      hasCpf: boolean;
       requireEmailCode: boolean;
+      requireWhatsappCode: boolean;
       signatureMeaning: SignatureMeaning | null;
     }
   >
 > {
   const rows = await queryMany<{
     hasAccessCode: boolean;
+    hasCpf: boolean;
     id: string;
     requireEmailCode: boolean;
+    requireWhatsappCode: boolean;
     signatureMeaning: string | null;
   }>(
     database,
@@ -1324,7 +1334,9 @@ async function listSignerCheckSettings(
       SELECT
         id,
         access_code_hash IS NOT NULL AS "hasAccessCode",
+        identity_cpf_hash IS NOT NULL AS "hasCpf",
         require_email_code AS "requireEmailCode",
+        require_whatsapp_code AS "requireWhatsappCode",
         signature_meaning AS "signatureMeaning"
       FROM signers
       WHERE envelope_id = $1
@@ -1337,7 +1349,9 @@ async function listSignerCheckSettings(
       row.id,
       {
         hasAccessCode: Boolean(row.hasAccessCode),
+        hasCpf: Boolean(row.hasCpf),
         requireEmailCode: Boolean(row.requireEmailCode),
+        requireWhatsappCode: Boolean(row.requireWhatsappCode),
         signatureMeaning: parseSignatureMeaning(row.signatureMeaning),
       },
     ]),
@@ -1964,13 +1978,19 @@ export async function getEnvelopeDetailDataForUser(
     return null;
   }
 
-  const [signersByEnvelope, fieldsByEnvelope, auditEvents, copyRecipients] =
-    await Promise.all([
-      listSignersForEnvelopeIds([envelopeId], database),
-      listFieldsForEnvelopeIds([envelopeId], database),
-      listAuditEventsForEnvelope(envelopeId, database),
-      listCopyRecipientsForEnvelopeId(envelopeId, database),
-    ]);
+  const [
+    signersByEnvelope,
+    fieldsByEnvelope,
+    auditEvents,
+    copyRecipients,
+    checks,
+  ] = await Promise.all([
+    listSignersForEnvelopeIds([envelopeId], database),
+    listFieldsForEnvelopeIds([envelopeId], database),
+    listAuditEventsForEnvelope(envelopeId, database),
+    listCopyRecipientsForEnvelopeId(envelopeId, database),
+    listSignerCheckSettings(envelopeId, database),
+  ]);
   const signers = signersByEnvelope.get(envelopeId) ?? [];
   const fields = fieldsByEnvelope.get(envelopeId) ?? [];
   const fieldCountsBySigner = new Map(
@@ -1996,6 +2016,7 @@ export async function getEnvelopeDetailDataForUser(
 
     return {
       email: signer.email,
+      hasCpf: checks.get(signer.id)?.hasCpf ?? false,
       id: signer.id,
       metaLabel: buildDetailSignerMetaLabel(
         envelope,
@@ -2004,6 +2025,7 @@ export async function getEnvelopeDetailDataForUser(
       ),
       name: signer.name,
       order: signer.signOrder,
+      requireWhatsappCode: checks.get(signer.id)?.requireWhatsappCode ?? false,
       status: signerStatus,
       statusDateLabel: buildDetailSignerStatusLabel(
         envelope,
@@ -2943,6 +2965,11 @@ const SENT_ENVELOPE_SIGNER_CORRECTION_MESSAGE =
  * signer_corrected event is left behind. The audit event is written in
  * this same transaction after a successful send, so overlapping
  * corrections cannot appear out of order.
+ *
+ * PetskySign: nothing of the previous person stays. Their CPF and WhatsApp
+ * number are dropped; when the sender asked for a CPF or a WhatsApp code,
+ * the correction must give the new person's, so those checks still run, and
+ * against the right person.
  */
 export async function correctSentEnvelopeSigner(
   userId: string,
@@ -2957,6 +2984,24 @@ export async function correctSentEnvelopeSigner(
   }: CorrectSentEnvelopeSignerOptions = {},
 ): Promise<CorrectSentSignerResult> {
   const parsedInput = correctSentSignerSchema.parse(input);
+  const nextCpf =
+    parsedInput.cpf === undefined ? null : normalizeCpf(parsedInput.cpf);
+  const nextPhone =
+    parsedInput.phone === undefined
+      ? null
+      : normalizeBrazilMobile(parsedInput.phone);
+
+  if (parsedInput.cpf !== undefined && !nextCpf) {
+    throw new EnvelopeMutationError(tr("That CPF is not valid."), 400);
+  }
+
+  if (parsedInput.phone !== undefined && !nextPhone) {
+    throw new EnvelopeMutationError(
+      tr("That is not a Brazilian mobile number."),
+      400,
+    );
+  }
+
   // Read settings before taking the envelope lock: an uncached read inside the
   // transaction borrows a second pool connection, and overlapping corrections
   // holding the others while they wait on the lock would starve it.
@@ -3013,8 +3058,10 @@ export async function correctSentEnvelopeSigner(
       emailCodeExpiresAt: number | null;
       emailCodeHash: string | null;
       emailCodeSentAt: number | null;
+      hasCpf: boolean;
       lastNotifiedAt: number | null;
       name: string;
+      requireWhatsappCode: boolean;
       role: string;
       signOrder: number;
       signingTokenExpiresAt: number | null;
@@ -3027,6 +3074,8 @@ export async function correctSentEnvelopeSigner(
         SELECT
           consented_at AS "consentedAt",
           email,
+          identity_cpf_hash IS NOT NULL AS "hasCpf",
+          require_whatsapp_code AS "requireWhatsappCode",
           email_code_attempts AS "emailCodeAttempts",
           email_code_expires_at AS "emailCodeExpiresAt",
           email_code_hash AS "emailCodeHash",
@@ -3069,7 +3118,9 @@ export async function correctSentEnvelopeSigner(
 
     if (
       nextName === signer.name &&
-      nextEmail.toLowerCase() === signer.email.toLowerCase()
+      nextEmail.toLowerCase() === signer.email.toLowerCase() &&
+      nextCpf === null &&
+      nextPhone === null
     ) {
       return correctSentSignerResponseSchema.parse({
         email: signer.email,
@@ -3078,6 +3129,26 @@ export async function correctSentEnvelopeSigner(
         name: signer.name,
         signerId,
       });
+    }
+
+    // PetskySign: the checks the sender asked for run against the new
+    // person's CPF and number, never the previous person's.
+    if (signer.hasCpf && !nextCpf) {
+      throw new EnvelopeMutationError(
+        tr(
+          "This signer confirms their CPF before signing. Give the CPF of the person who will sign.",
+        ),
+        400,
+      );
+    }
+
+    if (signer.requireWhatsappCode && !nextPhone) {
+      throw new EnvelopeMutationError(
+        tr(
+          "This signer gets a code by WhatsApp before signing. Give the mobile number of the person who will sign.",
+        ),
+        400,
+      );
     }
 
     const duplicate = await queryOne<{ id: string; role: string }>(
@@ -3101,6 +3172,9 @@ export async function correctSentEnvelopeSigner(
       );
     }
 
+    // Says the CPF or WhatsApp number was given again, without either.
+    const identityMetadata =
+      nextCpf || nextPhone ? { identityCorrected: true } : {};
     let issuedLink: IssuedSigningLink | null = null;
     let tokenHash: string | null = null;
     let tokenExpiresAt: number | null = null;
@@ -3142,6 +3216,15 @@ export async function correctSentEnvelopeSigner(
           email_code_expires_at = NULL,
           email_code_attempts = 0,
           email_code_sent_at = NULL,
+          identity_cpf_hash = $9,
+          identity_cpf_hint = $10,
+          identity_cpf_encrypted = $11,
+          identity_attempts = 0,
+          whatsapp_phone = $12,
+          whatsapp_code_hash = NULL,
+          whatsapp_code_expires_at = NULL,
+          whatsapp_code_attempts = 0,
+          whatsapp_code_sent_at = NULL,
           updated_at = $6
         WHERE id = $7
           AND envelope_id = $8
@@ -3156,6 +3239,10 @@ export async function correctSentEnvelopeSigner(
         nowUnixTimestamp,
         signerId,
         envelopeId,
+        nextCpf ? hashCpf(nextCpf) : null,
+        nextCpf ? maskCpf(nextCpf) : null,
+        nextCpf ? encryptCpf(nextCpf) : null,
+        nextPhone,
       ],
     );
 
@@ -3206,6 +3293,7 @@ export async function correctSentEnvelopeSigner(
           event: "signer_corrected",
           ipAddress: context.ipAddress ?? null,
           metadata: {
+            ...identityMetadata,
             previousEmail: signer.email,
             previousName: signer.name,
             signerEmail: nextEmail,
@@ -3246,6 +3334,7 @@ export async function correctSentEnvelopeSigner(
         event: "signer_corrected",
         ipAddress: context.ipAddress ?? null,
         metadata: {
+          ...identityMetadata,
           previousEmail: signer.email,
           previousName: signer.name,
           signerEmail: nextEmail,

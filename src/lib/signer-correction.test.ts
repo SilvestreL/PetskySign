@@ -32,6 +32,16 @@ test("a signer correction needs a name, an email address, or both", () => {
     assert.equal(error.issues[0]?.message, missingCorrectedSignerFieldsMessage);
   }
 
+  // PetskySign: the new person's CPF and WhatsApp number, checked by the
+  // correction itself (envelopes.ts).
+  assert.deepEqual(
+    correctSentSignerSchema.parse({
+      cpf: " 111.444.777-35 ",
+      phone: "(82) 98888-1234",
+    }),
+    { cpf: "111.444.777-35", phone: "(82) 98888-1234" },
+  );
+
   assert.throws(
     () => correctSentSignerSchema.parse({ email: "not-an-email" }),
     ZodError,
@@ -73,6 +83,25 @@ test("a signer_corrected event is described in plain words", () => {
       signerName: "Riley Recipient",
     }),
     "Signer email was corrected",
+  );
+  // PetskySign: the same person, with a new CPF or WhatsApp number.
+  assert.equal(
+    describeSignerCorrectedEvent({
+      previousEmail: "riley@example.test",
+      previousName: "Riley Recipient",
+      signerEmail: "riley@example.test",
+      signerName: "Riley Recipient",
+    }),
+    "Signer's CPF or WhatsApp number corrected",
+  );
+  // Without the addresses, which of them changed cannot be told.
+  assert.equal(
+    describeSignerCorrectedEvent({
+      identityCorrected: true,
+      previousName: "Riley Recipient",
+      signerName: "Riley Recipient",
+    }),
+    "Signer's email, CPF or WhatsApp number corrected",
   );
   assert.equal(
     describeSignerCorrectedEvent({

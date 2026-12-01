@@ -7,7 +7,10 @@ import {
   getSignerEnvelopeDownload,
 } from "@/lib/downloads";
 import { tr } from "@/lib/petsky/locale";
-import { getSignerCompletionForToken } from "@/lib/petsky/signer-completion";
+import {
+  getSignerCompletionForToken,
+  isCopyLocked,
+} from "@/lib/petsky/signer-completion";
 import { logRouteError } from "@/lib/security/logging";
 import {
   applyRateLimit,
@@ -83,13 +86,13 @@ export async function GET(
       return textResponse(unavailable, 410);
     }
 
-    // The sender asked for the CPF: a forwarded link alone gets no file.
-    if (
-      completion.identityRequired &&
-      !verifiedMethodsForRequest(token, request).includes("identity")
-    ) {
+    // The sender asked for the CPF or a code: a forwarded link alone gets
+    // no file.
+    if (isCopyLocked(completion, verifiedMethodsForRequest(token, request))) {
       return textResponse(
-        tr("Confirm your CPF on the signing page to download your copy."),
+        completion.copyCheck === "identity"
+          ? tr("Confirm your CPF on the signing page to download your copy.")
+          : tr("Confirm the code on the signing page to download your copy."),
         403,
       );
     }

@@ -22,8 +22,11 @@ type SigningDoneShellProps = {
   completion?: {
     awaitingCount: number;
     certificateUrl: string | null;
-    /** Set when the copy needs the CPF again first (POST it here). */
-    copyUnlockUrl?: string | null;
+    /**
+     * Set when the copy needs the CPF or a new code first: the code is asked
+     * for at `codeUrl`, and the CPF or code is POSTed to `url`.
+     */
+    copyUnlock?: CopyUnlock | null;
     completedAtLabel: string | null;
     downloadUntilLabel: string | null;
     signedAtLabel: string | null;
@@ -31,6 +34,14 @@ type SigningDoneShellProps = {
     signedPdfUrl: string | null;
     signerName: string;
   } | null;
+};
+
+type CopyUnlock = {
+  check: "email_code" | "identity" | "whatsapp_code";
+  codeUrl: string;
+  /** Where the code goes, masked. */
+  destination: string | null;
+  url: string;
 };
 
 export function SigningDoneShell({
@@ -168,8 +179,8 @@ function CompletedDetails({
         ) : null}
       </dl>
 
-      {completion.copyUnlockUrl ? (
-        <CopyUnlockForm url={completion.copyUnlockUrl} />
+      {completion.copyUnlock ? (
+        <CopyUnlockForm unlock={completion.copyUnlock} />
       ) : (
         <div className="mx-auto mt-6 flex max-w-[480px] flex-col gap-3 sm:flex-row sm:justify-center">
           <a
@@ -226,64 +237,139 @@ function CompletedDetails({
   );
 }
 
-/** The CPF again before the copy downloads: a forwarded link alone gets no file. */
-function CopyUnlockForm({ url }: { url: string }) {
+/**
+ * The CPF, or a new code by WhatsApp or email, before the copy downloads: a
+ * forwarded link alone gets no file.
+ */
+function CopyUnlockForm({ unlock }: { unlock: CopyUnlock }) {
   const router = useRouter();
-  const [cpf, setCpf] = useState("");
+  const [answer, setAnswer] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const isCpf = unlock.check === "identity";
+  const isWhatsapp = unlock.check === "whatsapp_code";
+  const destination = unlock.destination ?? "";
 
-  async function submit(event: React.FormEvent) {
-    event.preventDefault();
+  async function post(url: string, body?: unknown) {
     setBusy(true);
     setError(null);
     const response = await fetch(url, {
-      body: JSON.stringify({ cpf }),
+      body: JSON.stringify(body ?? {}),
       headers: { "content-type": "application/json" },
       method: "POST",
     }).catch(() => null);
     setBusy(false);
 
     if (response?.ok) {
-      router.refresh();
-      return;
+      return true;
     }
 
-    const body = (await response?.json().catch(() => null)) as {
+    const payload = (await response?.json().catch(() => null)) as {
       error?: string;
     } | null;
-    setError(body?.error ?? tr("Something went wrong. Try again."));
+    setError(payload?.error ?? tr("Something went wrong. Try again."));
+    return false;
   }
+
+  async function sendCode() {
+    // Only on a tap: opening a forwarded link must not message the signer.
+    if (await post(unlock.codeUrl)) {
+      setNotice(
+        isWhatsapp
+          ? tr("A code was sent to the WhatsApp {phone}.", {
+              phone: destination,
+            })
+          : tr("A code was sent to {maskedEmail}.", {
+              maskedEmail: destination,
+            }),
+      );
+    }
+  }
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+
+    if (await post(unlock.url, isCpf ? { cpf: answer } : { code: answer })) {
+      router.refresh();
+    }
+  }
+
+  const digits = answer.replace(/\D/g, "").length;
 
   return (
     <form
       className="mx-auto mt-6 flex max-w-[480px] flex-col gap-3 text-left"
       onSubmit={submit}
     >
-      <label className="text-sm font-semibold text-(--fg)" htmlFor="copy-cpf">
-        {tr("To download your copy, type your CPF")}
-      </label>
-      <input
-        autoComplete="off"
-        className="min-h-12 rounded-xl border border-(--border-strong) bg-(--paper) px-4 text-base text-(--fg)"
-        id="copy-cpf"
-        inputMode="numeric"
-        onChange={(event) => setCpf(event.target.value)}
-        placeholder="000.000.000-00"
-        value={cpf}
-      />
+      {isCpf ? null : (
+        <p className="text-sm leading-6 text-(--secondary)">
+          {notice ??
+            (isWhatsapp
+              ? tr(
+                  "To download your copy, we send a code to the WhatsApp {phone}.",
+                  { phone: destination },
+                )
+              : tr("To download your copy, we send a code to {maskedEmail}.", {
+                  maskedEmail: destination,
+                }))}
+        </p>
+      )}
+      {isCpf || notice ? (
+        <>
+          <label
+            className="text-sm font-semibold text-(--fg)"
+            htmlFor="copy-answer"
+          >
+            {isCpf
+              ? tr("To download your copy, type your CPF")
+              : isWhatsapp
+                ? tr("Code from your WhatsApp")
+                : tr("Code from your email")}
+          </label>
+          <input
+            autoComplete={isCpf ? "off" : "one-time-code"}
+            className="min-h-12 rounded-xl border border-(--border-strong) bg-(--paper) px-4 text-base text-(--fg)"
+            id="copy-answer"
+            inputMode="numeric"
+            onChange={(event) => setAnswer(event.target.value)}
+            placeholder={isCpf ? "000.000.000-00" : "000000"}
+            value={answer}
+          />
+        </>
+      ) : null}
       {error ? (
         <p className="rounded-xl bg-(--danger-soft,#fdecec) px-4 py-3 text-sm font-semibold text-(--danger,#b42318)">
           {error}
         </p>
       ) : null}
-      <button
-        className="inline-flex min-h-12 items-center justify-center rounded-xl bg-(--accent) px-5 text-[0.9375rem] font-semibold text-white transition hover:bg-(--accent-hover) disabled:opacity-60"
-        disabled={busy || cpf.replace(/\D/g, "").length !== 11}
-        type="submit"
-      >
-        {tr("Continue")}
-      </button>
+      {isCpf || notice ? (
+        <button
+          className="inline-flex min-h-12 items-center justify-center rounded-xl bg-(--accent) px-5 text-[0.9375rem] font-semibold text-white transition hover:bg-(--accent-hover) disabled:opacity-60"
+          disabled={busy || digits !== (isCpf ? 11 : 6)}
+          type="submit"
+        >
+          {tr("Continue")}
+        </button>
+      ) : null}
+      {isCpf ? null : (
+        <button
+          className={
+            notice
+              ? "inline-flex min-h-12 items-center justify-center rounded-xl border border-(--border-strong) bg-(--paper) px-5 text-[0.9375rem] font-semibold text-(--fg) transition hover:border-(--border-hover) disabled:opacity-60"
+              : "inline-flex min-h-12 items-center justify-center rounded-xl bg-(--accent) px-5 text-[0.9375rem] font-semibold text-white transition hover:bg-(--accent-hover) disabled:opacity-60"
+          }
+          disabled={busy}
+          onClick={sendCode}
+          type="button"
+        >
+          {notice
+            ? tr("Send a new code")
+            : isWhatsapp
+              ? tr("Send me a code on WhatsApp")
+              : tr("Email me a code")}
+        </button>
+      )}
     </form>
   );
 }

@@ -14,6 +14,10 @@ import {
   getSignerEnvelopeDownload,
 } from "../downloads.ts";
 import { ELECTRONIC_RECORDS_DISCLOSURE_VERSION } from "../electronic-records-disclosure.ts";
+import type {
+  EmailService,
+  TransactionalEmailMessage,
+} from "../services/email.ts";
 import {
   getSigningPayloadForToken,
   recordSignerConsent,
@@ -26,6 +30,8 @@ import {
   CopyUnlockError,
   DOWNLOAD_WINDOW_SECONDS,
   getSignerCompletionForToken,
+  isCopyLocked,
+  sendSignerCopyCode,
   unlockSignerCopy,
 } from "./signer-completion.ts";
 
@@ -229,14 +235,14 @@ test("with a CPF on file, the copy asks for it again, with its own tries", async
   const signer = await getSignerCompletionForToken(token, { database });
 
   assert.ok(signer);
-  assert.equal(signer.identityRequired, false);
+  assert.equal(signer.copyCheck, null);
   await database.query(
     `update signers set identity_cpf_hash = $1 where id = $2`,
     [hashCpf("52998224725"), signer.signerId],
   );
   assert.equal(
-    (await getSignerCompletionForToken(token, { database }))?.identityRequired,
-    true,
+    (await getSignerCompletionForToken(token, { database }))?.copyCheck,
+    "identity",
   );
 
   await assert.rejects(
@@ -256,5 +262,159 @@ test("with a CPF on file, the copy asks for it again, with its own tries", async
   await assert.rejects(
     unlockSignerCopy(token, { cpf: "529.982.247-25" }, { database }),
     (error) => error instanceof CopyUnlockError && error.statusCode === 429,
+  );
+});
+
+function isStatus(statusCode: number) {
+  return (error: unknown) =>
+    error instanceof CopyUnlockError && error.statusCode === statusCode;
+}
+
+test("a link with no check opens the copy as before", async () => {
+  const token = await sendDocument();
+
+  await sign(token);
+
+  const completion = await getSignerCompletionForToken(token, { database });
+
+  assert.ok(completion);
+  assert.equal(completion.copyCheck, null);
+  assert.equal(isCopyLocked(completion, []), false);
+});
+
+test("without a CPF, the copy asks for a new code by WhatsApp", async () => {
+  const token = await sendDocument();
+
+  await sign(token);
+
+  const signer = await getSignerCompletionForToken(token, { database });
+
+  assert.ok(signer);
+  // As if the sender had asked for a WhatsApp code: the copy now needs one.
+  await database.query(
+    `
+      update signers
+      set require_whatsapp_code = true, whatsapp_phone = '5582996057758'
+      where id = $1
+    `,
+    [signer.signerId],
+  );
+
+  const completion = await getSignerCompletionForToken(token, { database });
+
+  assert.ok(completion);
+  assert.equal(completion.copyCheck, "whatsapp_code");
+  assert.equal(completion.copyCodeDestination, "(82) •••••-7758");
+  // A forwarded link alone gets nothing, at the page or the download; the
+  // browser that just passed the code to sign does.
+  assert.equal(isCopyLocked(completion, []), true);
+  assert.equal(isCopyLocked(completion, ["identity"]), true);
+  assert.equal(isCopyLocked(completion, ["whatsapp_code"]), false);
+
+  await assert.rejects(
+    unlockSignerCopy(token, { code: "123456" }, { database }),
+    isStatus(410),
+  );
+
+  const sent: Array<{ text: string; to: string }> = [];
+  const sendWhatsapp = async (to: string, text: string) => {
+    sent.push({ text, to });
+  };
+
+  // After the download window, no code goes out.
+  await assert.rejects(
+    sendSignerCopyCode(token, {
+      database,
+      now: completion.completedAt! + DOWNLOAD_WINDOW_SECONDS,
+      sendWhatsapp,
+    }),
+    isStatus(410),
+  );
+  assert.equal(sent.length, 0);
+
+  const delivered = await sendSignerCopyCode(token, {
+    database,
+    sendWhatsapp,
+  });
+
+  assert.equal(delivered.destination, "(82) •••••-7758");
+  // The explanation, then the code alone.
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1]?.to, "5582996057758");
+
+  const code = sent[1]?.text ?? "";
+
+  assert.match(code, /^\d{6}$/);
+
+  // Asking again at once does not send another code.
+  await sendSignerCopyCode(token, { database, sendWhatsapp });
+  assert.equal(sent.length, 2);
+
+  await assert.rejects(
+    unlockSignerCopy(
+      token,
+      { code: code === "000000" ? "111111" : "000000" },
+      { database },
+    ),
+    isStatus(400),
+  );
+  assert.equal(
+    await unlockSignerCopy(token, { code }, { database }),
+    "whatsapp_code",
+  );
+  // Used once.
+  await assert.rejects(
+    unlockSignerCopy(token, { code }, { database }),
+    isStatus(410),
+  );
+});
+
+test("without a CPF or WhatsApp, the copy asks for a new code by email", async () => {
+  const token = await sendDocument();
+
+  await sign(token);
+
+  const signer = await getSignerCompletionForToken(token, { database });
+
+  assert.ok(signer);
+  await database.query(
+    `
+      update signers
+      set require_email_code = true, email = 'tutora@example.test'
+      where id = $1
+    `,
+    [signer.signerId],
+  );
+
+  const completion = await getSignerCompletionForToken(token, { database });
+
+  assert.ok(completion);
+  assert.equal(completion.copyCheck, "email_code");
+  assert.equal(completion.copyCodeDestination, "t*****@example.test");
+  assert.equal(isCopyLocked(completion, []), true);
+  assert.equal(isCopyLocked(completion, ["email_code"]), false);
+
+  const sent: TransactionalEmailMessage[] = [];
+  const emailService: EmailService = {
+    async send(message) {
+      sent.push(message);
+
+      return { accepted: [message.to], messageId: "m-1", rejected: [] };
+    },
+    async sendBatch() {
+      throw new Error("not used");
+    },
+  };
+
+  await sendSignerCopyCode(token, { database, emailService });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]?.to, "tutora@example.test");
+
+  const code = /\b(\d{6})\b/.exec(sent[0]?.textBody ?? "")?.[1] ?? "";
+
+  assert.match(code, /^\d{6}$/);
+  assert.equal(
+    await unlockSignerCopy(token, { code }, { database }),
+    "email_code",
   );
 });

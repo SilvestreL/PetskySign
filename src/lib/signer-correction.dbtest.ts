@@ -43,10 +43,19 @@ import {
   declineSigningForToken,
   getSigningPayloadForToken,
   recordSignerConsent,
+  sendSignerWhatsappCode,
   SigningAccessError,
   SigningMutationError,
   submitSigningForToken,
+  verifySignerCheck,
 } from "./signing.ts";
+import {
+  cpfMatches,
+  decryptCpf,
+  encryptCpf,
+  hashCpf,
+  maskCpf,
+} from "./petsky/cpf.ts";
 
 // Correcting a waiting signer's name or email on a sent envelope, against
 // a real Postgres. Run with `npm run test:db`.
@@ -535,6 +544,261 @@ test("correcting a notified signer rotates the link and emails the new address",
   assert.match(
     csv.body,
     /Signer email corrected from .* to riley\.fixed@example\.test/,
+  );
+});
+
+/** As if the sender had sent this person's CPF and asked for a WhatsApp code. */
+async function giveCpfAndWhatsapp(
+  signerId: string,
+  cpf: string,
+  phone: string,
+) {
+  await database.query(
+    `
+      update signers
+      set
+        identity_cpf_hash = $1,
+        identity_cpf_hint = $2,
+        identity_cpf_encrypted = $3,
+        identity_attempts = 2,
+        whatsapp_phone = $4,
+        require_whatsapp_code = true,
+        whatsapp_code_hash = $5,
+        whatsapp_code_expires_at = $6,
+        whatsapp_code_attempts = 1,
+        whatsapp_code_sent_at = $7
+      where id = $8
+    `,
+    [
+      hashCpf(cpf),
+      maskCpf(cpf),
+      encryptCpf(cpf),
+      phone,
+      "b".repeat(64),
+      unixNow() + 600,
+      unixNow() - 30,
+      signerId,
+    ],
+  );
+}
+
+async function readIdentity(signerId: string) {
+  const result = await database.query<{
+    identity_attempts: number;
+    identity_cpf_encrypted: string | null;
+    identity_cpf_hash: string | null;
+    identity_cpf_hint: string | null;
+    require_whatsapp_code: boolean;
+    whatsapp_code_attempts: number;
+    whatsapp_code_hash: string | null;
+    whatsapp_code_sent_at: number | null;
+    whatsapp_phone: string | null;
+  }>(
+    `
+      select
+        identity_attempts, identity_cpf_encrypted, identity_cpf_hash,
+        identity_cpf_hint, require_whatsapp_code, whatsapp_code_attempts,
+        whatsapp_code_hash, whatsapp_code_sent_at, whatsapp_phone
+      from signers
+      where id = $1
+    `,
+    [signerId],
+  );
+
+  return result.rows[0]!;
+}
+
+function isBadRequest(pattern: RegExp) {
+  return (error: unknown) => {
+    assert.ok(error instanceof EnvelopeMutationError);
+    assert.equal(error.statusCode, 400);
+    assert.match(error.message, pattern);
+    return true;
+  };
+}
+
+test("a corrected signer keeps no CPF or WhatsApp number of the person before", async () => {
+  const { userId } = await createOwner();
+  const envelopeId = await createEnvelope({ userId });
+  const signer = await createSigner({ envelopeId });
+  const { sent, service } = recordingEmailService();
+
+  await giveCpfAndWhatsapp(signer.signerId, "52998224725", "5582996057758");
+
+  const person = { email: "casey@example.test", name: "Casey Novo" };
+
+  // The sender asked for a CPF and a WhatsApp code: the new person's are
+  // needed, or the check would run against the person before.
+  await assert.rejects(
+    correct(userId, envelopeId, signer.signerId, person, service),
+    isBadRequest(/CPF/),
+  );
+  await assert.rejects(
+    correct(
+      userId,
+      envelopeId,
+      signer.signerId,
+      { ...person, cpf: "111.444.777-35" },
+      service,
+    ),
+    isBadRequest(/WhatsApp/),
+  );
+  await assert.rejects(
+    correct(
+      userId,
+      envelopeId,
+      signer.signerId,
+      { ...person, cpf: "111.444.777-00", phone: "(82) 98888-1234" },
+      service,
+    ),
+    isBadRequest(/CPF/),
+  );
+  await assert.rejects(
+    correct(
+      userId,
+      envelopeId,
+      signer.signerId,
+      { ...person, cpf: "111.444.777-35", phone: "(82) 3333-4444" },
+      service,
+    ),
+    isBadRequest(/mobile/),
+  );
+  // Nothing changed: the old link still opens for the person before.
+  assert.equal(
+    (await readSigner(signer.signerId)).signing_token_hash,
+    signer.tokenHash,
+  );
+  assert.equal(sent.length, 0);
+
+  await correct(
+    userId,
+    envelopeId,
+    signer.signerId,
+    { ...person, cpf: "111.444.777-35", phone: "(82) 98888-1234" },
+    service,
+  );
+
+  const stored = await readIdentity(signer.signerId);
+
+  assert.ok(stored.identity_cpf_hash);
+  assert.equal(cpfMatches("11144477735", stored.identity_cpf_hash), true);
+  assert.equal(cpfMatches("52998224725", stored.identity_cpf_hash), false);
+  assert.equal(stored.identity_cpf_hint, "111.***.***-35");
+  assert.equal(decryptCpf(stored.identity_cpf_encrypted), "11144477735");
+  assert.equal(stored.identity_attempts, 0);
+  assert.equal(stored.whatsapp_phone, "5582988881234");
+  assert.equal(stored.require_whatsapp_code, true);
+  assert.equal(stored.whatsapp_code_hash, null);
+  assert.equal(stored.whatsapp_code_attempts, 0);
+  assert.equal(stored.whatsapp_code_sent_at, null);
+
+  // The new person passes the CPF check, and the code goes to their phone.
+  const token = sent[0]?.textBody.match(/\/sign\/([A-Za-z0-9_-]+)/)?.[1];
+
+  assert.ok(token);
+  await assert.rejects(
+    verifySignerCheck(
+      token,
+      { cpf: "529.982.247-25", fullName: "Casey Novo", method: "identity" },
+      { database },
+    ),
+    SigningMutationError,
+  );
+
+  const passed = await verifySignerCheck(
+    token,
+    { cpf: "111.444.777-35", fullName: "Casey Novo", method: "identity" },
+    { database },
+  );
+  const messages: Array<{ text: string; to: string }> = [];
+
+  await sendSignerWhatsappCode(token, {
+    database,
+    sendWhatsapp: async (to, text) => {
+      messages.push({ text, to });
+    },
+    verifiedMethods: passed,
+  });
+  assert.deepEqual(
+    [...new Set(messages.map((message) => message.to))],
+    ["5582988881234"],
+  );
+});
+
+test("a WhatsApp number of the person before is dropped when no code was asked", async () => {
+  const { userId } = await createOwner();
+  const envelopeId = await createEnvelope({ userId });
+  const signer = await createSigner({ envelopeId });
+
+  await database.query(
+    `update signers set whatsapp_phone = '5582996057758' where id = $1`,
+    [signer.signerId],
+  );
+  await correct(
+    userId,
+    envelopeId,
+    signer.signerId,
+    { email: "casey@example.test", name: "Casey Novo" },
+    recordingEmailService().service,
+  );
+
+  const stored = await readIdentity(signer.signerId);
+
+  assert.equal(stored.whatsapp_phone, null);
+  assert.equal(stored.identity_cpf_hash, null);
+});
+
+test("the CPF alone can be corrected, for the same person", async () => {
+  const { userId } = await createOwner();
+  const envelopeId = await createEnvelope({ userId });
+  const signer = await createSigner({
+    email: "riley@example.test",
+    envelopeId,
+    name: "Riley Recipient",
+  });
+
+  await giveCpfAndWhatsapp(signer.signerId, "52998224725", "5582996057758");
+
+  const result = await correct(
+    userId,
+    envelopeId,
+    signer.signerId,
+    {
+      cpf: "111.444.777-35",
+      email: "riley@example.test",
+      name: "Riley Recipient",
+      phone: "82996057758",
+    },
+    recordingEmailService().service,
+  );
+
+  assert.equal(result.invitationSent, true);
+
+  const stored = await readIdentity(signer.signerId);
+
+  assert.ok(stored.identity_cpf_hash);
+  assert.equal(cpfMatches("11144477735", stored.identity_cpf_hash), true);
+  assert.equal(stored.whatsapp_phone, "5582996057758");
+  assert.deepEqual(await auditEvents(envelopeId), [
+    "signer_corrected",
+    "email_sent",
+  ]);
+
+  const detail = await getEnvelopeDetailDataForUser(
+    userId,
+    envelopeId,
+    database,
+  );
+
+  assert.ok(
+    detail?.timeline.some(
+      (item) =>
+        item.description === "Signer's CPF or WhatsApp number corrected",
+    ),
+  );
+  assert.deepEqual(
+    detail?.signers.map((item) => [item.hasCpf, item.requireWhatsappCode]),
+    [[true, true]],
   );
 });
 

@@ -237,6 +237,17 @@ export const PT_BR_ENVELOPES: Readonly<Record<string, string>> = {
   "The request expires in {count} days.": "O pedido vence em {count} dias.",
   "The signing link already sent to this person will stop working. If it is their turn, a new invitation goes to the corrected address.":
     "O link de assinatura já enviado para essa pessoa deixa de funcionar. Se for a vez dela, um novo convite vai para o endereço corrigido.",
+  "The person who will sign confirms this CPF. The previous one is discarded.":
+    "Quem vai assinar confirma este CPF. O anterior é descartado.",
+  "WhatsApp mobile number": "Celular do WhatsApp",
+  "The code to sign goes to this number. The previous one is discarded.":
+    "O código para assinar vai para este número. O anterior é descartado.",
+  "This signer confirms their CPF before signing. Give the CPF of the person who will sign.":
+    "Este signatário confirma o CPF antes de assinar. Informe o CPF de quem vai assinar.",
+  "This signer gets a code by WhatsApp before signing. Give the mobile number of the person who will sign.":
+    "Este signatário recebe um código pelo WhatsApp antes de assinar. Informe o celular de quem vai assinar.",
+  "That is not a Brazilian mobile number.":
+    "Esse não é um celular brasileiro válido.",
   "The signing link that was already sent keeps working until then.":
     "O link de assinatura já enviado continua funcionando até lá.",
   "The signing link that was already sent will work again.":

@@ -149,14 +149,26 @@ export const declineEnvelopeSchema = z.object({
 export const missingCorrectedSignerFieldsMessage =
   "Provide a name, an email address, or both.";
 
-/** Name and/or email for a signer who has not signed or declined. */
+/**
+ * Name and/or email for a signer who has not signed or declined.
+ * PetskySign: with the new person's CPF and WhatsApp number, when the sender
+ * asked for them; the correction checks them (envelopes.ts), as this schema
+ * also runs in the browser.
+ */
 export const correctSentSignerSchema = z
   .object({
+    cpf: z.string().trim().min(1).max(20).optional(),
     email: emailSchema.optional(),
     name: nameSchema.optional(),
+    phone: z.string().trim().min(1).max(30).optional(),
   })
   .superRefine((value, ctx) => {
-    if (value.email === undefined && value.name === undefined) {
+    if (
+      value.email === undefined &&
+      value.name === undefined &&
+      value.cpf === undefined &&
+      value.phone === undefined
+    ) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: missingCorrectedSignerFieldsMessage,

@@ -151,16 +151,21 @@ test("viewed, consented and signed carry the IP location, and signed the device'
   const { sent, token } = await sendDocument();
 
   await sign(token, {
-    deviceLocation: { accuracy: 12, latitude: -9.65, longitude: -35.71 },
+    deviceLocation: {
+      accuracy: 12,
+      latitude: -9.649812,
+      longitude: -35.708934,
+    },
   });
 
   assert.deepEqual(await locationOf(sent.documentId, "viewed"), { ip });
   assert.deepEqual(await locationOf(sent.documentId, "consented"), { ip });
+  // The device's fix is kept to 3 decimals (~110 m), never to the metre.
   assert.deepEqual(await locationOf(sent.documentId, "signed"), {
     device: {
-      accuracy: 12,
+      accuracy: 110,
       latitude: -9.65,
-      longitude: -35.71,
+      longitude: -35.709,
       source: "device",
     },
     deviceStatus: "shared",

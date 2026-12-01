@@ -8,6 +8,7 @@ import {
 import {
   formatCompletionDate,
   getSignerCompletionForToken,
+  isCopyLocked,
 } from "@/lib/petsky/signer-completion";
 import { hashOpaqueToken } from "@/lib/services/opaque-tokens";
 import { getBranding } from "@/lib/settings";
@@ -46,15 +47,20 @@ export default async function SignDonePage({
   const documentBranding = envelopeId
     ? await getDocumentBranding(envelopeId, database).catch(() => null)
     : null;
-  const downloadBase = `/api/signing/${encodeURIComponent(token)}/download`;
-  // The sender asked for the CPF: the copy needs it again in this browser.
+  const signingBase = `/api/signing/${encodeURIComponent(token)}`;
+  const downloadBase = `${signingBase}/download`;
+  // The sender asked for the CPF or a code: the copy needs it again in this
+  // browser.
   const tokenHash = hashOpaqueToken(token);
   const copyLocked =
-    completion?.identityRequired === true &&
-    !readVerifiedMethods(
-      tokenHash,
-      (await cookies()).get(verificationCookieName(tokenHash))?.value,
-    ).includes("identity");
+    completion !== null &&
+    isCopyLocked(
+      completion,
+      readVerifiedMethods(
+        tokenHash,
+        (await cookies()).get(verificationCookieName(tokenHash))?.value,
+      ),
+    );
 
   return (
     <BrandingProvider
@@ -68,9 +74,15 @@ export default async function SignDonePage({
                 certificateUrl: completion.downloadAvailable
                   ? `${downloadBase}/certificate`
                   : null,
-                copyUnlockUrl: copyLocked
-                  ? `/api/signing/${encodeURIComponent(token)}/copy`
-                  : null,
+                copyUnlock:
+                  copyLocked && completion.copyCheck
+                    ? {
+                        check: completion.copyCheck,
+                        codeUrl: `${signingBase}/copy/code`,
+                        destination: completion.copyCodeDestination,
+                        url: `${signingBase}/copy`,
+                      }
+                    : null,
                 completedAtLabel: completion.completedAt
                   ? formatCompletionDate(completion.completedAt)
                   : null,
